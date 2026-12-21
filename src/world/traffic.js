@@ -29,7 +29,7 @@ function samplePath(points, dist) {
   return { x: points[0][0], z: points[0][1], angle: 0, nx: 0, nz: 1 };
 }
 
-function makeCarMesh(colorHex, headlightMat) {
+function makeCarMesh(colorHex, headlightMat, shadowMat) {
   const car = new THREE.Group();
 
   const bodyMat = new THREE.MeshStandardMaterial({
@@ -44,14 +44,18 @@ function makeCarMesh(colorHex, headlightMat) {
     metalness: 0.65,
   });
 
+  // Soft moving ground contact shadow under the car (since directional shadows are cached for static world)
+  const blobShadow = new THREE.Mesh(new THREE.PlaneGeometry(2.35, 4.75), shadowMat);
+  blobShadow.rotation.x = -Math.PI / 2;
+  blobShadow.position.y = 0.05;
+  car.add(blobShadow);
+
   const base = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.72, 4.3), bodyMat);
   base.position.y = 0.62;
-  base.castShadow = true;
   car.add(base);
 
   const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.62, 2.2), glassMat);
   cabin.position.set(0, 1.24, -0.2);
-  cabin.castShadow = true;
   car.add(cabin);
 
   const hlGeo = new THREE.BoxGeometry(0.42, 0.18, 0.12);
@@ -90,12 +94,22 @@ export function buildTraffic(data, getHeight = () => 0) {
     emissiveIntensity: 0.4,
   });
 
+  const shadowMat = new THREE.MeshBasicMaterial({
+    color: 0x0b0e14,
+    transparent: true,
+    opacity: 0.36,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -7,
+    polygonOffsetUnits: -7,
+  });
+
   const cars = [];
   for (let i = 0; i < routes.length; i++) {
     const route = routes[i];
     const carCount = route.type === 'secondary' || route.type === 'tertiary' ? 2 : 1;
     for (let j = 0; j < carCount; j++) {
-      const mesh = makeCarMesh(palette[(i * 3 + j) % palette.length], headlightMat);
+      const mesh = makeCarMesh(palette[(i * 3 + j) % palette.length], headlightMat, shadowMat);
       const dir = j % 2 === 0 ? 1 : -1;
       const laneOffset = route.type === 'secondary' ? 2.8 : route.type === 'tertiary' ? 2.2 : 1.7;
       const speed = route.type === 'secondary' || route.type === 'tertiary' ? 13 + (i % 5) * 1.4 : 8.5 + (i % 4) * 1.1;

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeAndDispose } from './mergeHelper.js';
 
 function mulberry32(seed) {
   let a = seed >>> 0;
@@ -60,7 +61,7 @@ function createLightPoolTexture() {
  * Builds instanced streetlights along Bridlewood streets (with Dusk lamp glow
  * & warm ground pools) plus instanced parked cars on driveways & parking lots.
  */
-export function buildStreetProps(data, drivewayCarSpots = [], getHeight = () => 0) {
+export function buildStreetProps(data, drivewayCarSpots = [], getHeight = () => 0, hydrantsData = null) {
   const group = new THREE.Group();
   group.name = 'street-props';
   const rng = mulberry32(8844);
@@ -301,10 +302,66 @@ export function buildStreetProps(data, drivewayCarSpots = [], getHeight = () => 
     group.add(bodies, cabins);
   }
 
+  // 3. Real City of Ottawa yellow fire hydrants with blue caps (2 instanced draw calls)
+  const hydrants = hydrantsData?.hydrants || [];
+  if (hydrants.length > 0) {
+    // Yellow body: base flange + vertical barrel + horizontal side hose nozzles
+    const baseFlange = new THREE.CylinderGeometry(0.24, 0.27, 0.14, 8);
+    baseFlange.translate(0, 0.07, 0);
+    const barrel = new THREE.CylinderGeometry(0.18, 0.2, 0.72, 8);
+    barrel.translate(0, 0.48, 0);
+    const sideNozzles = new THREE.CylinderGeometry(0.085, 0.085, 0.5, 6);
+    sideNozzles.rotateZ(Math.PI / 2);
+    sideNozzles.translate(0, 0.58, 0);
+    const frontNozzle = new THREE.CylinderGeometry(0.1, 0.1, 0.26, 6);
+    frontNozzle.rotateX(Math.PI / 2);
+    frontNozzle.translate(0, 0.54, 0.16);
+    const yellowBodyGeo = mergeAndDispose([baseFlange, barrel, sideNozzles, frontNozzle]);
+
+    // Blue Ottawa bonnet/cap + top operating nut
+    const blueRing = new THREE.CylinderGeometry(0.22, 0.22, 0.09, 8);
+    blueRing.translate(0, 0.86, 0);
+    const blueDome = new THREE.SphereGeometry(0.19, 8, 6, 0, Math.PI * 2, 0, Math.PI * 0.55);
+    blueDome.translate(0, 0.89, 0);
+    const topNut = new THREE.CylinderGeometry(0.06, 0.07, 0.1, 6);
+    topNut.translate(0, 1.09, 0);
+    const blueCapGeo = mergeAndDispose([blueRing, blueDome, topNut]);
+
+    const yellowMat = new THREE.MeshStandardMaterial({
+      color: 0xfacc15,
+      roughness: 0.42,
+      metalness: 0.18,
+    });
+    const blueMat = new THREE.MeshStandardMaterial({
+      color: 0x1d4ed8,
+      roughness: 0.4,
+      metalness: 0.2,
+    });
+
+    const hydrantBodies = new THREE.InstancedMesh(yellowBodyGeo, yellowMat, hydrants.length);
+    const hydrantCaps = new THREE.InstancedMesh(blueCapGeo, blueMat, hydrants.length);
+    hydrantBodies.castShadow = true;
+    hydrantBodies.receiveShadow = true;
+
+    const dummy = new THREE.Object3D();
+    hydrants.forEach((h, i) => {
+      dummy.position.set(h.x, getHeight(h.x, h.z) - 0.04, h.z);
+      dummy.rotation.set(0, (i * 1.1) % (Math.PI * 2), 0);
+      dummy.scale.setScalar(1);
+      dummy.updateMatrix();
+      hydrantBodies.setMatrixAt(i, dummy.matrix);
+      hydrantCaps.setMatrixAt(i, dummy.matrix);
+    });
+    hydrantBodies.instanceMatrix.needsUpdate = true;
+    hydrantCaps.instanceMatrix.needsUpdate = true;
+    group.add(hydrantBodies, hydrantCaps);
+  }
+
   return {
     group,
     lampCount: lampPlacements.length,
     parkedCarCount: parkedCars.length,
+    hydrantCount: hydrants.length,
     bulbMat,
     poolMat,
   };

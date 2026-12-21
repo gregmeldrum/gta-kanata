@@ -535,9 +535,21 @@ export function buildBuildings(data, facadeManifest = {}, getHeight = () => 0) {
     group.add(mesh);
   }
 
+  const roofOrigMaps = roofMaterials.map((m) => m.map);
+
+  function setSnowMode(enabled) {
+    for (let i = 0; i < roofMaterials.length; i++) {
+      roofMaterials[i].map = enabled ? null : roofOrigMaps[i];
+      roofMaterials[i].color.setHex(enabled ? 0xeaf0f6 : 0xffffff);
+      roofMaterials[i].needsUpdate = true;
+    }
+    flatRoofMat.color.setHex(enabled ? 0xe2eaf2 : 0x62676e);
+  }
+
   return {
     group,
     count,
     windowMaterials: [...facadeMaterials, commercialMat],
+    setSnowMode,
   };
 }

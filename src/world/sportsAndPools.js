@@ -310,16 +310,14 @@ export function buildSportsAndPools(data, backyardPoolSpots = [], getHeight = ()
     group.add(mesh);
   };
 
-  addMerged(
-    playgroundPadGeos,
-    new THREE.MeshStandardMaterial({
-      color: 0xc9a97c,
-      roughness: 0.96,
-      polygonOffset: true,
-      polygonOffsetFactor: -4,
-      polygonOffsetUnits: -4,
-    })
-  );
+  const playgroundPadMat = new THREE.MeshStandardMaterial({
+    color: 0xc9a97c,
+    roughness: 0.96,
+    polygonOffset: true,
+    polygonOffsetFactor: -4,
+    polygonOffsetUnits: -4,
+  });
+  addMerged(playgroundPadGeos, playgroundPadMat);
 
   addMerged(playWoodGeos, new THREE.MeshStandardMaterial({ color: 0x9e7348, roughness: 0.88 }), true);
   addMerged(playRedGeos, new THREE.MeshStandardMaterial({ color: 0xd9483b, roughness: 0.55 }), true);
@@ -327,50 +325,44 @@ export function buildSportsAndPools(data, backyardPoolSpots = [], getHeight = ()
   addMerged(playYellowGeos, new THREE.MeshStandardMaterial({ color: 0xebb134, roughness: 0.45 }), true);
 
   // Materials for each sport type
+  const soccerTex = createSoccerFieldTexture();
+  const soccerMat = new THREE.MeshStandardMaterial({
+    map: soccerTex,
+    roughness: 0.92,
+    polygonOffset: true,
+    polygonOffsetFactor: -4,
+    polygonOffsetUnits: -4,
+  });
+  addMerged(soccerGeos, soccerMat);
 
-  addMerged(
-    soccerGeos,
-    new THREE.MeshStandardMaterial({
-      map: createSoccerFieldTexture(),
-      roughness: 0.92,
-      polygonOffset: true,
-      polygonOffsetFactor: -4,
-      polygonOffsetUnits: -4,
-    })
-  );
+  const basketballTex = createBasketballCourtTexture();
+  const basketballMat = new THREE.MeshStandardMaterial({
+    map: basketballTex,
+    roughness: 0.82,
+    polygonOffset: true,
+    polygonOffsetFactor: -4,
+    polygonOffsetUnits: -4,
+  });
+  addMerged(basketballGeos, basketballMat);
 
-  addMerged(
-    basketballGeos,
-    new THREE.MeshStandardMaterial({
-      map: createBasketballCourtTexture(),
-      roughness: 0.82,
-      polygonOffset: true,
-      polygonOffsetFactor: -4,
-      polygonOffsetUnits: -4,
-    })
-  );
+  const baseballTex = createBaseballFieldTexture();
+  const baseballMat = new THREE.MeshStandardMaterial({
+    map: baseballTex,
+    roughness: 0.94,
+    polygonOffset: true,
+    polygonOffsetFactor: -4,
+    polygonOffsetUnits: -4,
+  });
+  addMerged(baseballGeos, baseballMat);
 
-  addMerged(
-    baseballGeos,
-    new THREE.MeshStandardMaterial({
-      map: createBaseballFieldTexture(),
-      roughness: 0.94,
-      polygonOffset: true,
-      polygonOffsetFactor: -4,
-      polygonOffsetUnits: -4,
-    })
-  );
-
-  addMerged(
-    skateGeos,
-    new THREE.MeshStandardMaterial({
-      color: 0xb8bab4,
-      roughness: 0.88,
-      polygonOffset: true,
-      polygonOffsetFactor: -4,
-      polygonOffsetUnits: -4,
-    })
-  );
+  const skateMat = new THREE.MeshStandardMaterial({
+    color: 0xb8bab4,
+    roughness: 0.88,
+    polygonOffset: true,
+    polygonOffsetFactor: -4,
+    polygonOffsetUnits: -4,
+  });
+  addMerged(skateGeos, skateMat);
 
   addMerged(
     whiteMetalGeos,
@@ -408,20 +400,41 @@ export function buildSportsAndPools(data, backyardPoolSpots = [], getHeight = ()
     new THREE.MeshStandardMaterial({ color: 0xd8d6cf, roughness: 0.88 })
   );
 
-  addMerged(
-    poolWaterGeos,
-    new THREE.MeshStandardMaterial({
-      color: 0x26c6da,
-      emissive: 0x0b5563,
-      emissiveIntensity: 0.25,
-      roughness: 0.14,
-      metalness: 0.18,
-    })
-  );
+  const poolWaterMat = new THREE.MeshStandardMaterial({
+    color: 0x26c6da,
+    emissive: 0x0b5563,
+    emissiveIntensity: 0.25,
+    roughness: 0.14,
+    metalness: 0.18,
+  });
+
+  addMerged(poolWaterGeos, poolWaterMat);
+
+  function setSnowMode(enabled) {
+    // Snow-covered fields, playgrounds & winter-covered pools
+    soccerMat.map = enabled ? null : soccerTex;
+    soccerMat.color.setHex(enabled ? 0xe7eff6 : 0xffffff);
+    soccerMat.needsUpdate = true;
+
+    baseballMat.map = enabled ? null : baseballTex;
+    baseballMat.color.setHex(enabled ? 0xe5edf4 : 0xffffff);
+    baseballMat.needsUpdate = true;
+
+    basketballMat.map = enabled ? null : basketballTex;
+    basketballMat.color.setHex(enabled ? 0xdde7f0 : 0xffffff);
+    basketballMat.needsUpdate = true;
+
+    playgroundPadMat.color.setHex(enabled ? 0xe6edf4 : 0xc9a97c);
+    skateMat.color.setHex(enabled ? 0xdce5ee : 0xb8bab4);
+
+    poolWaterMat.color.setHex(enabled ? 0x8ea8ba : 0x26c6da);
+    poolWaterMat.emissiveIntensity = enabled ? 0.05 : 0.25;
+  }
 
   return {
     group,
     pitchCount: (data.pitches || []).length,
     poolCount: (data.pools || []).length + backyardPoolSpots.length,
+    setSnowMode,
   };
 }

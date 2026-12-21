@@ -295,5 +295,12 @@ export function buildParksAndWater(data, getHeight = () => 0) {
     group.add(mesh);
   }
 
-  return group;
+  function setSnowMode(enabled) {
+    parkMat.color.setHex(enabled ? 0xe8eff6 : 0x6f9452);
+    pitchMat.color.setHex(enabled ? 0xe2eaf2 : 0x638c46);
+    woodMat.color.setHex(enabled ? 0xcfdbe6 : 0x455e36);
+    waterMat.color.setHex(enabled ? 0x9fc2d8 : 0x2c6f8e);
+  }
+
+  return { group, setSnowMode };
 }

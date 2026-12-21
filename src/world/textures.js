@@ -44,6 +44,32 @@ export function createGrassTexture() {
   return tex;
 }
 
+export function createSnowTexture() {
+  const size = 256;
+  const c = makeCanvas(size, size);
+  const ctx = c.getContext('2d');
+  const rng = mulberry32(313);
+
+  ctx.fillStyle = '#e7eef5';
+  ctx.fillRect(0, 0, size, size);
+
+  for (let i = 0; i < 3600; i++) {
+    const x = rng() * size;
+    const y = rng() * size;
+    const r = 1 + rng() * 4;
+    const bright = rng() > 0.45;
+    ctx.fillStyle = bright ? 'rgba(255, 255, 255, 0.24)' : 'rgba(182, 198, 218, 0.16)';
+    ctx.fillRect(x, y, r, r);
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(36, 36);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 export function createAsphaltTexture() {
   const size = 128;
   const c = makeCanvas(size, size);

@@ -113,7 +113,8 @@ export function buildIntersectionsAndPeds(data, getHeight = () => 0) {
   }
 
   // ---------------------------------------------------------------------------
-  // 1. TRAFFIC LIGHTS (OSM traffic_signals + cycling Red / Amber / Green)
+  // 1. TRAFFIC LIGHTS (OSM traffic_signals clustered per intersection, strictly
+  //    on grassy/sidewalk corners outside all roadways, vertical Red-top/Amber/Green)
   // ---------------------------------------------------------------------------
   const poleGeos = [];
   const housingGeos = [];
@@ -121,28 +122,99 @@ export function buildIntersectionsAndPeds(data, getHeight = () => 0) {
   const amberLensGeos = [];
   const greenLensGeos = [];
 
-  for (const sig of data.trafficSignals || []) {
+  // Cluster nearby traffic_signals nodes (within 30m, e.g., divided-road approaches) into one intersection
+  const rawSigs = data.trafficSignals || [];
+  const sigClusters = [];
+  for (const sig of rawSigs) {
+    let joined = false;
+    for (const cl of sigClusters) {
+      if ((sig.x - cl.x) ** 2 + (sig.z - cl.z) ** 2 <= 32 * 32) {
+        cl.sumX += sig.x;
+        cl.sumZ += sig.z;
+        cl.count += 1;
+        cl.x = cl.sumX / cl.count;
+        cl.z = cl.sumZ / cl.count;
+        joined = true;
+        break;
+      }
+    }
+    if (!joined) {
+      sigClusters.push({ x: sig.x, z: sig.z, sumX: sig.x, sumZ: sig.z, count: 1 });
+    }
+  }
+
+  // Helper: check if a candidate pole position is clear of ALL drivable road asphalt
+  const isClearOfAllRoads = (px, pz, margin = 1.1) => {
+    for (let i = 0; i < roadSegs.length; i++) {
+      const s = roadSegs[i];
+      const dx = s.bx - s.ax;
+      const dz = s.bz - s.az;
+      const lenSq = dx * dx + dz * dz;
+      if (lenSq < 1e-4) continue;
+      let t = ((px - s.ax) * dx + (pz - s.az) * dz) / lenSq;
+      if (t < 0) t = 0;
+      else if (t > 1) t = 1;
+      const x = s.ax + dx * t;
+      const z = s.az + dz * t;
+      const minClear = s.width * 0.5 + margin;
+      if ((px - x) ** 2 + (pz - z) ** 2 < minClear * minClear) return false;
+    }
+    return true;
+  };
+
+  for (const sig of sigClusters) {
+    // Find primary road axis and widest crossing road near this intersection
     const nearest = closestRoadSegment(sig.x, sig.z, roadSegs);
     const ux = nearest ? nearest.ux : 1;
     const uz = nearest ? nearest.uz : 0;
     const nx = -uz;
     const nz = ux;
     const baseYaw = Math.atan2(ux, uz);
-    const cornerDist = (nearest ? nearest.width * 0.5 : 5.0) + 1.4;
+    let mainW = nearest ? nearest.width : 10;
+    let crossW = 10;
 
-    // Place two opposing corner mast-arm signal poles at each signalized intersection
+    for (let i = 0; i < roadSegs.length; i++) {
+      const s = roadSegs[i];
+      const mx = (s.ax + s.bx) * 0.5;
+      const mz = (s.az + s.bz) * 0.5;
+      if ((mx - sig.x) ** 2 + (mz - sig.z) ** 2 > 45 * 45) continue;
+      const sLen = Math.hypot(s.bx - s.ax, s.bz - s.az) || 1;
+      const sux = (s.bx - s.ax) / sLen;
+      const suz = (s.bz - s.az) / sLen;
+      const align = Math.abs(sux * ux + suz * uz);
+      if (align > 0.7) {
+        if (s.width > mainW) mainW = s.width;
+      } else if (align < 0.5) {
+        if (s.width > crossW) crossW = s.width;
+      }
+    }
+
+    const latOff = mainW * 0.5 + 2.2;
+    const lonOff = crossW * 0.5 + 2.2;
+
+    // Place two opposing corner mast-arm signal poles cleanly off BOTH intersecting roads
     for (const side of [-1, 1]) {
-      const px = sig.x + (nx * cornerDist - ux * 3.5) * side;
-      const pz = sig.z + (nz * cornerDist - uz * 3.5) * side;
+      let px = sig.x + (nx * latOff - ux * lonOff) * side;
+      let pz = sig.z + (nz * latOff - uz * lonOff) * side;
+
+      // Nudge diagonally outward from intersection center if still touching any turn lane/asphalt
+      const outDx = px - sig.x;
+      const outDz = pz - sig.z;
+      const outLen = Math.hypot(outDx, outDz) || 1;
+      for (let step = 0; step < 6 && !isClearOfAllRoads(px, pz, 1.0); step++) {
+        px += (outDx / outLen) * 1.5;
+        pz += (outDz / outLen) * 1.5;
+      }
+
       const py = getHeight(px, pz);
 
       // Vertical galvanized pole
-      appendCyl(poleGeos, 0.14, 0.18, 6.4, px, py + 3.1, pz);
+      appendCyl(poleGeos, 0.14, 0.18, 6.6, px, py + 3.2, pz);
 
-      // Overhead mast arm extending out over the lane
+      // Overhead mast arm extending out over the main road lanes
       const armDirX = -nx * side;
       const armDirZ = -nz * side;
-      const armLen = 5.4;
+      const armLen = Math.min(8.5, mainW * 0.65 + 2.0);
       const armYaw = Math.atan2(armDirX, armDirZ);
       appendBox(
         poleGeos,
@@ -150,25 +222,24 @@ export function buildIntersectionsAndPeds(data, getHeight = () => 0) {
         0.16,
         armLen,
         px + armDirX * (armLen * 0.5),
-        py + 6.0,
+        py + 6.2,
         pz + armDirZ * (armLen * 0.5),
         armYaw
       );
 
-      // Two Ontario yellow vertical signal heads along the mast arm
-      for (const frac of [0.55, 0.92]) {
+      // Two tall vertical Ontario yellow signal heads (Red on top, Amber middle, Green bottom)
+      for (const frac of [0.58, 0.94]) {
         const hx = px + armDirX * (armLen * frac);
         const hz = pz + armDirZ * (armLen * frac);
-        const hy = py + 5.35;
-        appendBox(housingGeos, 0.42, 1.15, 0.32, hx, hy, hz, baseYaw);
+        const hy = py + 5.45;
+        appendBox(housingGeos, 0.44, 1.38, 0.34, hx, hy, hz, baseYaw);
 
-        // Red / Amber / Green lenses on both faces of the signal head
         for (const faceSign of [-1, 1]) {
-          const lx = hx + ux * 0.17 * faceSign;
-          const lz = hz + uz * 0.17 * faceSign;
-          appendBox(redLensGeos, 0.22, 0.22, 0.06, lx, hy + 0.34, lz, baseYaw);
-          appendBox(amberLensGeos, 0.22, 0.22, 0.06, lx, hy, lz, baseYaw);
-          appendBox(greenLensGeos, 0.22, 0.22, 0.06, lx, hy - 0.34, lz, baseYaw);
+          const lx = hx + ux * 0.18 * faceSign;
+          const lz = hz + uz * 0.18 * faceSign;
+          appendBox(redLensGeos, 0.24, 0.24, 0.06, lx, hy + 0.4, lz, baseYaw);   // Top: Red
+          appendBox(amberLensGeos, 0.24, 0.24, 0.06, lx, hy, lz, baseYaw);       // Mid: Amber
+          appendBox(greenLensGeos, 0.24, 0.24, 0.06, lx, hy - 0.4, lz, baseYaw); // Bot: Green
         }
       }
     }
@@ -371,8 +442,8 @@ export function buildIntersectionsAndPeds(data, getHeight = () => 0) {
     legLInst = new THREE.InstancedMesh(legGeo, pantsMat, peds.length);
     legRInst = new THREE.InstancedMesh(legGeo, pantsMat, peds.length);
 
-    torsoInst.castShadow = true;
-    headInst.castShadow = true;
+    torsoInst.castShadow = false;
+    headInst.castShadow = false;
 
     const skinTones = [0xf1c7a4, 0xdba982, 0xb87e58, 0x8c593c, 0xf6d5b8];
     const jackets = [0xd9483b, 0x2b6cb0, 0x2f855a, 0xd69e2e, 0x6b46c1, 0xdd6b20, 0x374151, 0xe2e8f0, 0x0d9488];

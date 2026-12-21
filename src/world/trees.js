@@ -289,7 +289,7 @@ export function buildTrees(data, getHeight = () => 0, yardTreeSpots = []) {
   });
 
   const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, placements.length);
-  trunks.castShadow = true;
+  trunks.castShadow = false;
   trunks.receiveShadow = true;
 
   const pines = new THREE.InstancedMesh(pineGeo, pineMat, Math.max(1, conifers.length));
@@ -344,5 +344,15 @@ export function buildTrees(data, getHeight = () => 0, yardTreeSpots = []) {
   if (conifers.length) group.add(pines);
   if (deciduous.length) group.add(crowns);
 
-  return { group, count: placements.length };
+  function setSnowMode(enabled) {
+    // Frost-dusted pine spruce + pale snowy winter deciduous crowns
+    pineMat.color.setHex(enabled ? 0xd2e2e8 : 0xffffff);
+    crownMat.color.setHex(enabled ? 0xdde7ef : 0xffffff);
+    pineMat.emissive.setHex(enabled ? 0x4b5c6b : 0x000000);
+    pineMat.emissiveIntensity = enabled ? 0.25 : 0;
+    crownMat.emissive.setHex(enabled ? 0x6b7c8e : 0x000000);
+    crownMat.emissiveIntensity = enabled ? 0.32 : 0;
+  }
+
+  return { group, count: placements.length, setSnowMode };
 }

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { createGrassTexture } from './world/textures.js';
+import { createGrassTexture, createSnowTexture } from './world/textures.js';
 import { createTerrainSampler, buildTerrainMesh } from './world/terrain.js';
 import { buildParksAndWater } from './world/parksWater.js';
 import { buildSportsAndPools } from './world/sportsAndPools.js';
@@ -13,6 +13,7 @@ import { buildFences } from './world/fences.js';
 import { buildStreetProps } from './world/streetProps.js';
 import { buildIntersectionsAndPeds } from './world/intersectionsAndPeds.js';
 import { buildTraffic } from './world/traffic.js';
+import { createSnowSystem } from './world/snow.js';
 
 const LIGHTING_PRESETS = {
   golden: {
@@ -73,9 +74,13 @@ camera.position.set(280, 210, 310);
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
 renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+// Cap pixelRatio at 1.5 for crisp Retina rendering with ~44% less GPU fill-rate in Chrome
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = THREE.PCFShadowMap;
+// Cache static shadows and only re-render shadow map when camera pans > 80m or lighting changes
+renderer.shadowMap.autoUpdate = false;
+renderer.shadowMap.needsUpdate = true;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = LIGHTING_PRESETS.day.exposure;
 appEl.appendChild(renderer.domElement);
@@ -115,35 +120,70 @@ scene.add(sunLight);
 scene.add(sunLight.target);
 
 const groundTex = createGrassTexture();
+const snowTex = createSnowTexture();
 
 // Dynamic world handles
+let terrainMesh = null;
+let snowSetters = [];
 let windowMaterials = [];
 let streetProps = null;
 let intersectionsAndPeds = null;
 let traffic = null;
+let activeLightingMode = 'day';
+let snowEnabled = false;
 let activeCameraMode = 'overview';
 let cameraTransition = null;
 let getGroundHeight = () => 0;
 
+const snowSystem = createSnowSystem(1400);
+scene.add(snowSystem.points);
+
 let activeSunOffset = new THREE.Vector3(...LIGHTING_PRESETS.day.sunPos);
+let lastShadowSnapX = Infinity;
+let lastShadowSnapZ = Infinity;
+
+function updateShadowFocus(force = false) {
+  const snapStep = 80;
+  const sx = Math.round(controls.target.x / snapStep) * snapStep;
+  const sz = Math.round(controls.target.z / snapStep) * snapStep;
+  if (!force && sx === lastShadowSnapX && sz === lastShadowSnapZ) return;
+  lastShadowSnapX = sx;
+  lastShadowSnapZ = sz;
+  const sy = getGroundHeight(sx, sz);
+  sunLight.target.position.set(sx, sy, sz);
+  sunLight.position.set(sx, sy, sz).add(activeSunOffset);
+  sunLight.target.updateMatrixWorld();
+  renderer.shadowMap.needsUpdate = true;
+}
 
 function applyLighting(mode) {
+  activeLightingMode = mode;
   const p = LIGHTING_PRESETS[mode] || LIGHTING_PRESETS.golden;
-  scene.background.setHex(p.sky);
-  scene.fog.color.setHex(p.fog);
-  scene.fog.density = p.fogDensity;
+
+  if (snowEnabled && mode === 'day') {
+    scene.background.setHex(0xc8d8e6);
+    scene.fog.color.setHex(0xd4e1ec);
+    scene.fog.density = 0.00085;
+  } else if (snowEnabled && mode === 'golden') {
+    scene.background.setHex(0xdcbba4);
+    scene.fog.color.setHex(0xd8bdab);
+    scene.fog.density = 0.00105;
+  } else {
+    scene.background.setHex(p.sky);
+    scene.fog.color.setHex(p.fog);
+    scene.fog.density = p.fogDensity;
+  }
 
   sunLight.color.setHex(p.sunColor);
-  sunLight.intensity = p.sunIntensity;
+  sunLight.intensity = snowEnabled && mode === 'day' ? 2.15 : p.sunIntensity;
   activeSunOffset.set(...p.sunPos);
-  sunLight.position.copy(controls.target).add(activeSunOffset);
-  sunLight.target.position.copy(controls.target);
+  updateShadowFocus(true);
 
-  hemiLight.color.setHex(p.hemiSky);
-  hemiLight.groundColor.setHex(p.hemiGround);
-  hemiLight.intensity = p.hemiIntensity;
+  hemiLight.color.setHex(snowEnabled && mode === 'day' ? 0xdde8f2 : p.hemiSky);
+  hemiLight.groundColor.setHex(snowEnabled ? 0x9aa9b8 : p.hemiGround);
+  hemiLight.intensity = snowEnabled ? p.hemiIntensity * 1.15 : p.hemiIntensity;
 
-  renderer.toneMappingExposure = p.exposure;
+  renderer.toneMappingExposure = snowEnabled && mode === 'day' ? 0.94 : p.exposure;
 
   for (const m of windowMaterials) {
     m.emissiveIntensity = p.windowEmissive;
@@ -157,6 +197,17 @@ function applyLighting(mode) {
   if (streetProps?.poolMat) {
     streetProps.poolMat.opacity = mode === 'dusk' ? 0.65 : mode === 'golden' ? 0.12 : 0.0;
   }
+}
+
+function setSnowMode(enabled) {
+  snowEnabled = enabled;
+  if (terrainMesh) {
+    terrainMesh.material.map = enabled ? snowTex : groundTex;
+    terrainMesh.material.needsUpdate = true;
+  }
+  for (const fn of snowSetters) fn(enabled);
+  snowSystem.setVisible(enabled);
+  applyLighting(activeLightingMode);
 }
 
 function setCameraMode(mode) {
@@ -214,6 +265,15 @@ document.querySelectorAll('[data-time]').forEach((btn) => {
   });
 });
 
+const snowBtn = document.getElementById('btn-snow');
+if (snowBtn) {
+  snowBtn.addEventListener('click', () => {
+    const next = !snowEnabled;
+    snowBtn.classList.toggle('active', next);
+    setSnowMode(next);
+  });
+}
+
 // Keyboard WASD / Arrow panning
 const keys = new Set();
 window.addEventListener('keydown', (e) => keys.add(e.code));
@@ -256,26 +316,30 @@ window.addEventListener('resize', () => {
 async function loadWorld() {
   try {
     loadingText.textContent = 'Loading Bridlewood terrain & GeoJSON…';
-    const [res, elevRes, fencesRes] = await Promise.all([
+    const [res, elevRes, fencesRes, hydrantsRes] = await Promise.all([
       fetch('./data/neighborhood.json'),
       fetch('./data/elevation.json').catch(() => null),
       fetch('./data/fences.json').catch(() => null),
+      fetch('./data/hydrants.json').catch(() => null),
     ]);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
     const elevData = elevRes && elevRes.ok ? await elevRes.json() : null;
     const fencesData = fencesRes && fencesRes.ok ? await fencesRes.json() : null;
+    const hydrantsData = hydrantsRes && hydrantsRes.ok ? await hydrantsRes.json() : null;
 
     const terrain = createTerrainSampler(elevData, 1.0);
     getGroundHeight = terrain.getHeight;
-    scene.add(buildTerrainMesh(terrain, groundTex));
+    terrainMesh = buildTerrainMesh(terrain, groundTex);
+    scene.add(terrainMesh);
 
     const centerY = getGroundHeight(0, 0);
     camera.position.set(280, centerY + 210, 310);
     controls.target.set(0, centerY + 6, 0);
 
     loadingText.textContent = 'Building parks, roads & homes…';
-    scene.add(buildParksAndWater(data, getGroundHeight));
+    const parksResult = buildParksAndWater(data, getGroundHeight);
+    scene.add(parksResult.group);
     const drivewaysResult = buildDriveways(data, getGroundHeight, fencesData);
     scene.add(drivewaysResult.mesh);
     scene.add(buildRoads(data, getGroundHeight));
@@ -298,6 +362,13 @@ async function loadWorld() {
     const treesResult = buildTrees(data, getGroundHeight, drivewaysResult.yardTreeSpots);
     scene.add(treesResult.group);
 
+    snowSetters = [
+      parksResult.setSnowMode,
+      sportsResult.setSnowMode,
+      buildingsResult.setSnowMode,
+      treesResult.setSnowMode,
+    ];
+
     const powerResult = buildPowerLines(data, getGroundHeight);
     scene.add(powerResult.group);
 
@@ -306,7 +377,7 @@ async function loadWorld() {
       scene.add(fencesResult.group);
     }
 
-    streetProps = buildStreetProps(data, drivewaysResult.drivewayCarSpots, getGroundHeight);
+    streetProps = buildStreetProps(data, drivewaysResult.drivewayCarSpots, getGroundHeight, hydrantsData);
     scene.add(streetProps.group);
 
     intersectionsAndPeds = buildIntersectionsAndPeds(data, getGroundHeight);
@@ -342,6 +413,7 @@ function animate() {
 
   if (traffic) traffic.update(dt);
   if (intersectionsAndPeds) intersectionsAndPeds.update(dt);
+  snowSystem.update(dt, controls.target.x, controls.target.y, controls.target.z);
 
   if (activeCameraMode === 'chase' && traffic && traffic.group.children.length > 0) {
     const heroCar = traffic.group.children[0];
@@ -371,9 +443,8 @@ function animate() {
 
   controls.update();
 
-  // Keep directional shadow frustum centered on the camera's focus point for crisp shadows across all 3 km²
-  sunLight.target.position.copy(controls.target);
-  sunLight.position.copy(controls.target).add(activeSunOffset);
+  // Only re-render the shadow map when the focus point crosses an 80m cell boundary
+  updateShadowFocus(false);
 
   renderer.render(scene, camera);
 }

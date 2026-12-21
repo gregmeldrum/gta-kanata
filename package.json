@@ -10,6 +10,7 @@
     "fetch-data": "node scripts/fetch-osm.mjs",
     "fetch-elevation": "node scripts/fetch-elevation.mjs",
     "fetch-fences": "node scripts/fetch-fences.mjs",
+    "fetch-hydrants": "node scripts/fetch-hydrants.mjs",
     "fetch-mapillary": "node scripts/fetch-mapillary.mjs"
   },
   "dependencies": {
