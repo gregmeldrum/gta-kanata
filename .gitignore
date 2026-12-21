@@ -1,0 +1,4 @@
+node_modules/
+dist/
+token.txt
+.DS_Store

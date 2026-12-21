@@ -1,0 +1,311 @@
+import * as THREE from 'three';
+
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return function () {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function pointInPolygon(x, z, ring) {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, zi] = ring[i];
+    const [xj, zj] = ring[j];
+    const intersect = zi > z !== zj > z && x < ((xj - xi) * (z - zi)) / (zj - zi + 1e-9) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+function dominantEdgeAngle(points) {
+  let bestLenSq = 0;
+  let bestAngle = 0;
+  for (let i = 0; i < points.length; i++) {
+    const [x0, z0] = points[i];
+    const [x1, z1] = points[(i + 1) % points.length];
+    const dx = x1 - x0;
+    const dz = z1 - z0;
+    const lenSq = dx * dx + dz * dz;
+    if (lenSq > bestLenSq) {
+      bestLenSq = lenSq;
+      bestAngle = Math.atan2(dz, dx);
+    }
+  }
+  return bestAngle;
+}
+
+function createLightPoolTexture() {
+  const size = 128;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d');
+  const g = ctx.createRadialGradient(size / 2, size / 2, 2, size / 2, size / 2, size / 2);
+  g.addColorStop(0, 'rgba(255, 206, 128, 0.72)');
+  g.addColorStop(0.45, 'rgba(255, 190, 100, 0.28)');
+  g.addColorStop(1, 'rgba(255, 180, 90, 0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, size, size);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/**
+ * Builds instanced streetlights along Bridlewood streets (with Dusk lamp glow
+ * & warm ground pools) plus instanced parked cars on driveways & parking lots.
+ */
+export function buildStreetProps(data, drivewayCarSpots = [], getHeight = () => 0) {
+  const group = new THREE.Group();
+  group.name = 'street-props';
+  const rng = mulberry32(8844);
+
+  // 1. Collect streetlight placements along drivable roads with spatial deduping
+  const roadWidths = {
+    primary: 14,
+    secondary: 12,
+    tertiary: 9.5,
+    unclassified: 7.5,
+    residential: 7.2,
+  };
+
+  const occupiedCells = new Set();
+  const cellKey = (x, z) => `${Math.floor(x / 30)},${Math.floor(z / 30)}`;
+  const lampPlacements = [];
+
+  for (const r of data.roads || []) {
+    const w = roadWidths[r.type];
+    if (!w || !r.points || r.points.length < 2) continue;
+
+    const spacing = r.type === 'residential' ? 58 : 42;
+    let accum = spacing * 0.5;
+    let sideFlip = 1;
+
+    for (let i = 0; i < r.points.length - 1; i++) {
+      const [x0, z0] = r.points[i];
+      const [x1, z1] = r.points[i + 1];
+      const segLen = Math.hypot(x1 - x0, z1 - z0);
+      if (segLen < 1) continue;
+
+      const dx = (x1 - x0) / segLen;
+      const dz = (z1 - z0) / segLen;
+      const nx = -dz;
+      const nz = dx;
+
+      let d = accum;
+      while (d < segLen) {
+        const px = x0 + dx * d;
+        const pz = z0 + dz * d;
+        const offset = w * 0.5 + 1.1;
+        const lx = px + nx * offset * sideFlip;
+        const lz = pz + nz * offset * sideFlip;
+
+        const key = cellKey(lx, lz);
+        if (!occupiedCells.has(key)) {
+          occupiedCells.add(key);
+          // Point arm back toward the road centerline
+          const toRoadX = -nx * sideFlip;
+          const toRoadZ = -nz * sideFlip;
+          const yaw = Math.atan2(toRoadX, toRoadZ);
+          lampPlacements.push({ x: lx, z: lz, yaw, toRoadX, toRoadZ });
+          sideFlip *= -1;
+        }
+        d += spacing;
+      }
+      accum = d - segLen;
+    }
+  }
+
+  // Build InstancedMeshes for streetlights (3 draw calls total)
+  const poleMat = new THREE.MeshStandardMaterial({
+    color: 0x5c646d,
+    roughness: 0.5,
+    metalness: 0.65,
+  });
+
+  const bulbMat = new THREE.MeshStandardMaterial({
+    color: 0xfff3d6,
+    emissive: 0xffc86b,
+    emissiveIntensity: 0.05,
+    roughness: 0.3,
+  });
+
+  const poolMat = new THREE.MeshBasicMaterial({
+    map: createLightPoolTexture(),
+    transparent: true,
+    opacity: 0.0,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    polygonOffset: true,
+    polygonOffsetFactor: -6,
+    polygonOffsetUnits: -6,
+  });
+
+  if (lampPlacements.length > 0) {
+    const poleGeo = new THREE.CylinderGeometry(0.11, 0.16, 7.6, 6);
+    poleGeo.translate(0, 3.8, 0);
+
+    const armGeo = new THREE.BoxGeometry(0.14, 0.14, 2.0);
+    armGeo.translate(0, 7.45, 0.9);
+
+    const bulbGeo = new THREE.BoxGeometry(0.45, 0.16, 0.72);
+    bulbGeo.translate(0, 7.34, 1.75);
+
+    const poolGeo = new THREE.PlaneGeometry(13, 13);
+    poolGeo.rotateX(-Math.PI / 2);
+
+    const poles = new THREE.InstancedMesh(poleGeo, poleMat, lampPlacements.length);
+    const arms = new THREE.InstancedMesh(armGeo, poleMat, lampPlacements.length);
+    const bulbs = new THREE.InstancedMesh(bulbGeo, bulbMat, lampPlacements.length);
+    const pools = new THREE.InstancedMesh(poolGeo, poolMat, lampPlacements.length);
+
+    const dummy = new THREE.Object3D();
+    lampPlacements.forEach((l, i) => {
+      const y = getHeight(l.x, l.z);
+      dummy.position.set(l.x, y - 0.15, l.z);
+      dummy.rotation.set(0, l.yaw, 0);
+      dummy.scale.setScalar(1);
+      dummy.updateMatrix();
+      poles.setMatrixAt(i, dummy.matrix);
+      arms.setMatrixAt(i, dummy.matrix);
+      bulbs.setMatrixAt(i, dummy.matrix);
+
+      const gx = l.x + l.toRoadX * 2.2;
+      const gz = l.z + l.toRoadZ * 2.2;
+      dummy.position.set(gx, getHeight(gx, gz) + 0.25, gz);
+      dummy.rotation.set(0, 0, 0);
+      dummy.updateMatrix();
+      pools.setMatrixAt(i, dummy.matrix);
+    });
+
+    poles.instanceMatrix.needsUpdate = true;
+    arms.instanceMatrix.needsUpdate = true;
+    bulbs.instanceMatrix.needsUpdate = true;
+    pools.instanceMatrix.needsUpdate = true;
+
+    group.add(poles, arms, bulbs, pools);
+  }
+
+  // 2. Collect parked car spots: driveways + commercial parking lots
+  const parkedCars = [...drivewayCarSpots];
+
+  for (const lot of data.parking || []) {
+    if (!lot.points || lot.points.length < 3) continue;
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    for (const [x, z] of lot.points) {
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (z < minZ) minZ = z;
+      if (z > maxZ) maxZ = z;
+    }
+    const approxArea = (maxX - minX) * (maxZ - minZ);
+    const target = Math.min(14, Math.max(2, Math.floor(approxArea / 650)));
+    const angle = dominantEdgeAngle(lot.points);
+    // Align parked cars perpendicular to the lot's main aisle edge
+    const stallYaw = -angle;
+
+    let placed = 0;
+    let tries = 0;
+    const lotCars = [];
+    while (placed < target && tries < target * 12) {
+      tries++;
+      const x = minX + 2.5 + rng() * Math.max(1, maxX - minX - 5);
+      const z = minZ + 2.5 + rng() * Math.max(1, maxZ - minZ - 5);
+      if (!pointInPolygon(x, z, lot.points)) continue;
+
+      let tooClose = false;
+      for (const existing of lotCars) {
+        if ((x - existing.x) ** 2 + (z - existing.z) ** 2 < 5.2 * 5.2) {
+          tooClose = true;
+          break;
+        }
+      }
+      if (tooClose) continue;
+
+      const spot = { x, z, yaw: stallYaw + (rng() > 0.5 ? Math.PI : 0) };
+      lotCars.push(spot);
+      parkedCars.push(spot);
+      placed++;
+    }
+  }
+
+  // Build InstancedMeshes for parked cars (2 draw calls total)
+  if (parkedCars.length > 0) {
+    const bodyGeo = new THREE.BoxGeometry(1.85, 0.72, 4.2);
+    bodyGeo.translate(0, 0.56, 0);
+    const cabinGeo = new THREE.BoxGeometry(1.6, 0.58, 2.15);
+    cabinGeo.translate(0, 1.15, -0.18);
+
+    const bodyMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.38,
+      metalness: 0.42,
+    });
+    const cabinMat = new THREE.MeshStandardMaterial({
+      color: 0x1e2c3a,
+      roughness: 0.16,
+      metalness: 0.65,
+    });
+
+    const bodies = new THREE.InstancedMesh(bodyGeo, bodyMat, parkedCars.length);
+    const cabins = new THREE.InstancedMesh(cabinGeo, cabinMat, parkedCars.length);
+    bodies.castShadow = true;
+    bodies.receiveShadow = true;
+    cabins.castShadow = true;
+
+    const palette = [
+      0xe5e7eb, // silver/white
+      0x374151, // charcoal
+      0x1f2937, // black
+      0x457b9d, // steel blue
+      0x9ca3af, // metallic grey
+      0xb91c1c, // red
+      0x2a6f68, // dark teal
+      0xc28e5c, // champagne/tan
+    ];
+
+    const dummy = new THREE.Object3D();
+    const color = new THREE.Color();
+
+    parkedCars.forEach((c, i) => {
+      const y = getHeight(c.x, c.z);
+      const fx = Math.sin(c.yaw);
+      const fz = Math.cos(c.yaw);
+      const yAhead = getHeight(c.x + fx * 2.0, c.z + fz * 2.0);
+      const yBehind = getHeight(c.x - fx * 2.0, c.z - fz * 2.0);
+
+      dummy.position.set(c.x, y + 0.14, c.z);
+      dummy.rotation.order = 'YXZ';
+      dummy.rotation.set(-Math.atan2(yAhead - yBehind, 4.0), c.yaw, 0);
+      dummy.scale.setScalar(0.95 + rng() * 0.12);
+      dummy.updateMatrix();
+      bodies.setMatrixAt(i, dummy.matrix);
+      cabins.setMatrixAt(i, dummy.matrix);
+
+      color.setHex(palette[Math.floor(rng() * palette.length)]);
+      bodies.setColorAt(i, color);
+    });
+
+    bodies.instanceMatrix.needsUpdate = true;
+    cabins.instanceMatrix.needsUpdate = true;
+    if (bodies.instanceColor) bodies.instanceColor.needsUpdate = true;
+
+    group.add(bodies, cabins);
+  }
+
+  return {
+    group,
+    lampCount: lampPlacements.length,
+    parkedCarCount: parkedCars.length,
+    bulbMat,
+    poolMat,
+  };
+}

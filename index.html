@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Bridlewood • Kanata 3D Map</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <div id="app"></div>
+
+    <div id="hud-title" class="hud-panel">
+      <div class="eyebrow">OTTAWA • ONTARIO</div>
+      <h1>BRIDLEWOOD</h1>
+      <div class="subtitle">Stonehaven Dr &amp; Deevy Pines</div>
+      <div id="hud-stats" class="stats">Loading neighborhood…</div>
+    </div>
+
+    <div id="hud-controls" class="hud-panel">
+      <div class="control-group">
+        <span class="label">Camera</span>
+        <button data-cam="overview" class="active">Overview</button>
+        <button data-cam="chase">Chase</button>
+        <button data-cam="street">Street</button>
+        <button data-cam="plaza">Plaza</button>
+      </div>
+      <div class="divider"></div>
+      <div class="control-group">
+        <span class="label">Light</span>
+        <button data-time="golden">Golden</button>
+        <button data-time="day" class="active">Day</button>
+        <button data-time="dusk">Dusk</button>
+      </div>
+    </div>
+
+    <div id="hud-hint" class="hud-panel">
+      Drag to orbit · Scroll to zoom · Right-drag to pan · <b>WASD</b> to move
+    </div>
+
+    <div id="loading-overlay">
+      <div class="spinner"></div>
+      <div id="loading-text">Building Bridlewood…</div>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

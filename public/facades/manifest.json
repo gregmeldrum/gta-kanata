@@ -1,0 +1,17 @@
+{
+  "234032097": {
+    "name": "Chuck's Roadhouse",
+    "image": "./facades/234032097-stylized.jpg",
+    "mapillaryId": "452546412507645",
+    "cameraLocal": [
+      -186.17,
+      -210.56
+    ],
+    "crop": {
+      "uMin": 0.0,
+      "uMax": 1.0,
+      "vMin": 0.0,
+      "vMax": 1.0
+    }
+  }
+}
