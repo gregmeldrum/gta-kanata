@@ -441,8 +441,14 @@ loadWorld();
 const clock = new THREE.Clock();
 let chaseAngle = 0;
 
+let animFrameId = null;
+
 function animate() {
-  requestAnimationFrame(animate);
+  if (document.hidden) {
+    animFrameId = null;
+    return;
+  }
+  animFrameId = requestAnimationFrame(animate);
   const dt = Math.min(clock.getDelta(), 0.05);
 
   if (traffic) traffic.update(dt);
@@ -483,5 +489,12 @@ function animate() {
 
   renderer.render(scene, camera);
 }
+
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && animFrameId === null) {
+    clock.getDelta(); // Reset delta so cars/peds don't jump after resuming
+    animate();
+  }
+});
 
 animate();
