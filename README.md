@@ -1,5 +1,7 @@
 # Bridlewood • Kanata 3D Map (`gta-kanata`)
 
+**[Live Demo → https://gregmeldrum.github.io/gta-kanata/](https://gregmeldrum.github.io/gta-kanata/)**
+
 An interactive, GTA-style stylized 3D neighborhood map covering **~3.03 km²** (`1.74 km × 1.74 km`) of **Bridlewood in Kanata (Ottawa, ON)**, built with **Three.js + Vite** and **100% open geospatial data** — no photogrammetry and no backend required.
 
 ## What's Inside
@@ -10,13 +12,13 @@ An interactive, GTA-style stylized 3D neighborhood map covering **~3.03 km²** (
 - **29 paved parking lots** with orientation-aligned painted stall lines, **21 real sports fields & courts** (mowed soccer pitches with goals, clay baseball diamonds with backstops, basketball courts with hoops, Bridlewood Skateboard Park), and **16 playgrounds**.
 - **8,500+ instanced trees** (OSM-mapped trees, dense woodlots, and residential front/backyard trees — automatically cleared from roads, walking paths, sports fields, parking lots, and the Hydro One power easement).
 - **Hydro One high-voltage corridor** (`115kV / 230kV / 500kV`) with galvanized steel lattice towers and sagging catenary cables.
-- **Living neighborhood:** Moving right-hand traffic, parked cars on driveways & lots, animated walking pedestrians, 142 octagonal STOP signs, cycling Ontario traffic lights, and streetlights with warm Dusk ground glow pools.
+- **Living neighborhood:** Moving right-hand traffic, parked cars on driveways & lots, ~200+ animated walking pedestrians, 142 octagonal STOP signs, 275 real surveyed yellow-and-blue City of Ottawa fire hydrants, cycling Ontario traffic lights, streetlights with warm Dusk ground glow pools, hover tooltips + clickable `Labels` pins, and **Snow Mode** (with festive Christmas lights on 1 in 5 houses during **Dusk + Snow**).
 
 ## Controls
 - **Orbit / Zoom / Pan:** Left-drag to orbit · Scroll to zoom · Right-drag to pan
 - **Keyboard:** `WASD` or Arrow keys to pan (hold `Shift` to move faster)
 - **Camera Presets:** `Overview` · `Chase` (follows a cruising car) · `Street` · `Plaza` (Chuck's Roadhouse)
-- **Lighting Presets:** `Day` · `Golden` · `Dusk` (illuminates house windows, car headlights, and streetlight pools)
+- **Lighting & Weather:** `Day` · `Golden` · `Dusk` · `Snow` (combine `Dusk` + `Snow` for Christmas lights!) · `Labels` (toggle floating landmark pins & click any pin to fly there)
 
 ---
 
