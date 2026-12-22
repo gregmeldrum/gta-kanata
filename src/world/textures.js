@@ -133,11 +133,15 @@ export function createParkingLotTexture() {
 
 /**
  * Generates paired albedo + emissive window textures for a stylized residential facade.
+ * Supports full brick, horizontal vinyl siding, or split brick-bottom / siding-top.
  */
 export function createFacadeTexture({
   baseColor = '#d6c7b2',
+  upperColor = null,
   trimColor = '#ede5d8',
   siding = true,
+  brickAndSiding = false,
+  frontFacade = false,
   seed = 1,
 }) {
   const w = 128;
@@ -150,27 +154,52 @@ export function createFacadeTexture({
   const emissiveCanvas = makeCanvas(w, h);
   const ectx = emissiveCanvas.getContext('2d');
 
-  actx.fillStyle = baseColor;
-  actx.fillRect(0, 0, w, h);
+  const drawBrickBand = (yStart, yEnd, colorHex) => {
+    actx.fillStyle = colorHex;
+    actx.fillRect(0, yStart, w, yEnd - yStart);
+    // Subtle per-brick tonal variation & mortar courses
+    for (let y = yStart; y < yEnd; y += 6) {
+      const offset = ((Math.floor(y / 6)) % 2) * 8;
+      for (let x = -offset; x < w; x += 16) {
+        const tint = rng();
+        if (tint < 0.35) {
+          actx.fillStyle = 'rgba(0,0,0,0.08)';
+          actx.fillRect(x + 1, y + 1, 14, 5);
+        } else if (tint > 0.72) {
+          actx.fillStyle = 'rgba(255,255,255,0.07)';
+          actx.fillRect(x + 1, y + 1, 14, 5);
+        }
+      }
+      actx.fillStyle = 'rgba(225,220,210,0.22)';
+      actx.fillRect(0, y, w, 1);
+      for (let x = offset; x < w; x += 16) {
+        actx.fillRect(x, y, 1, 6);
+      }
+    }
+  };
+
+  const drawSidingBand = (yStart, yEnd, colorHex) => {
+    actx.fillStyle = colorHex;
+    actx.fillRect(0, yStart, w, yEnd - yStart);
+    actx.fillStyle = 'rgba(0,0,0,0.07)';
+    for (let y = yStart; y < yEnd; y += 7) {
+      actx.fillRect(0, y, w, 1);
+    }
+  };
 
   ectx.fillStyle = '#000000';
   ectx.fillRect(0, 0, w, h);
 
-  // Subtle horizontal siding or brick courses
-  if (siding) {
-    actx.fillStyle = 'rgba(0,0,0,0.06)';
-    for (let y = 0; y < h; y += 8) {
-      actx.fillRect(0, y, w, 1);
-    }
+  if (brickAndSiding) {
+    // Upper story siding (y = 0..64), lower story brick (y = 64..128) + stone sill belt
+    drawSidingBand(0, 64, upperColor || '#dad0be');
+    drawBrickBand(64, h, baseColor);
+    actx.fillStyle = '#d8d2c7';
+    actx.fillRect(0, 62, w, 4);
+  } else if (siding) {
+    drawSidingBand(0, h, baseColor);
   } else {
-    actx.fillStyle = 'rgba(0,0,0,0.09)';
-    for (let y = 0; y < h; y += 8) {
-      actx.fillRect(0, y, w, 1);
-      const offset = ((y / 8) % 2) * 8;
-      for (let x = offset; x < w; x += 16) {
-        actx.fillRect(x, y, 1, 8);
-      }
-    }
+    drawBrickBand(0, h, baseColor);
   }
 
   // Subtle vertical grime / shadow near base
@@ -188,14 +217,19 @@ export function createFacadeTexture({
   const padY = h / rows;
 
   for (let r = 0; r < rows; r++) {
-    for (let col = 0; col < cols; col++) {
-      // Leave an occasional blank wall bay for more natural suburban facades
-      if (rng() < 0.22) continue;
+    // On front facades, keep the ground-floor band (r === 1, 0..3.6m) clean solid brick
+    // so 3D garage doors and windowed front entry doors never overlap painted facade windows
+    if (frontFacade && r === 1) continue;
 
-      const ww = 16;
+    for (let col = 0; col < cols; col++) {
+      // Never skip upper-floor windows on front facades so every 2nd-floor front always has windows
+      if (!frontFacade && rng() < 0.22) continue;
+
+      const ww = 18;
       const wh = 22;
       const wx = Math.round(col * padX + (padX - ww) / 2);
-      const wy = Math.round(r * padY + (padY - wh) / 2);
+      // Position upper-floor front windows cleanly in the 4.2–5.6m band so rooflines never clip them
+      const wy = frontFacade && r === 0 ? 28 : Math.round(r * padY + (padY - wh) / 2);
 
       // Trim frame
       actx.fillStyle = trimColor;
@@ -488,32 +522,32 @@ export function createGarageDoorTexture() {
   const c = makeCanvas(w, h);
   const ctx = c.getContext('2d');
 
-  // Off-white / warm-grey suburban sectional garage door
-  ctx.fillStyle = '#e5e2dc';
+  // Neutral white base so material.color tints cleanly into any neutral suburban door shade
+  ctx.fillStyle = '#f5f5f3';
   ctx.fillRect(0, 0, w, h);
 
   // Outer trim frame
-  ctx.strokeStyle = '#c6c1b8';
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.16)';
   ctx.lineWidth = 5;
   ctx.strokeRect(2, 2, w - 4, h - 4);
 
   // 4 horizontal sectional panels
   for (let row = 0; row < 4; row++) {
     const py = 6 + row * 22;
-    ctx.fillStyle = 'rgba(0,0,0,0.12)';
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.18)';
     ctx.fillRect(4, py + 20, w - 8, 2);
 
     // Raised recessed rectangles (top row has small transom windows)
     for (let col = 0; col < 4; col++) {
       const px = 10 + col * 28;
       if (row === 0) {
-        ctx.fillStyle = '#314454';
+        ctx.fillStyle = '#2d3f4f';
         ctx.fillRect(px, py + 4, 22, 11);
-        ctx.strokeStyle = '#d3cfc7';
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
         ctx.lineWidth = 1.5;
         ctx.strokeRect(px, py + 4, 22, 11);
       } else {
-        ctx.strokeStyle = '#cbc6bd';
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.14)';
         ctx.lineWidth = 1.5;
         ctx.strokeRect(px, py + 3, 22, 13);
       }
@@ -636,6 +670,64 @@ export function createStopSignTexture() {
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText('STOP', cx, cy + 2);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+export function createFrontDoorTexture() {
+  const w = 64;
+  const h = 128;
+  const c = makeCanvas(w, h);
+  const ctx = c.getContext('2d');
+
+  // Neutral white base so material.color tints cleanly to match the garage door
+  ctx.fillStyle = '#f5f5f3';
+  ctx.fillRect(0, 0, w, h);
+
+  // Outer door frame trim
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.22)';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(2, 2, w - 4, h - 4);
+
+  // Upper glass window insert (half-lite suburban entry door)
+  const wx = 14;
+  const wy = 14;
+  const ww = w - 28;
+  const wh = 46;
+  ctx.fillStyle = '#2c3e4f';
+  ctx.fillRect(wx, wy, ww, wh);
+
+  // Subtle diagonal glass highlight
+  ctx.fillStyle = 'rgba(255, 240, 215, 0.16)';
+  ctx.beginPath();
+  ctx.moveTo(wx, wy);
+  ctx.lineTo(wx + ww * 0.7, wy);
+  ctx.lineTo(wx, wy + wh * 0.6);
+  ctx.closePath();
+  ctx.fill();
+
+  // Window grid mullions + white trim frame
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(wx, wy, ww, wh);
+  ctx.beginPath();
+  ctx.moveTo(wx + ww / 2, wy);
+  ctx.lineTo(wx + ww / 2, wy + wh);
+  ctx.moveTo(wx, wy + wh / 2);
+  ctx.lineTo(wx + ww, wy + wh / 2);
+  ctx.stroke();
+
+  // Lower recessed decorative panels
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.16)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(14, 72, 16, 42);
+  ctx.strokeRect(34, 72, 16, 42);
+
+  // Subtle brass/nickel door handle
+  ctx.fillStyle = '#52525b';
+  ctx.fillRect(w - 11, 66, 4, 9);
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;

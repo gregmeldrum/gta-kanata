@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createGarageDoorTexture } from './textures.js';
+import { createFrontDoorTexture, createGarageDoorTexture } from './textures.js';
 import { mergeAndDispose } from './mergeHelper.js';
 
 function hashId(id) {
@@ -161,10 +161,19 @@ export function buildDriveways(data, getHeight = () => 0, fencesData = null) {
   const walkwayPos = [];
   const walkwayUV = [];
 
-  const garageDoorGeos = [];
+  // Light, realistic suburban neutral palette shared between each house's garage door & front entry door
+  const doorPalette = [
+    0xf2f0eb, // crisp off-white
+    0xe6dfd3, // warm almond
+    0xd8cebe, // light sandstone
+    0xc8bfb2, // soft greige / taupe
+    0xbfc6cc, // light dove grey
+    0xa9a297, // medium warm putty
+  ];
+
+  const garageDoorBuckets = doorPalette.map(() => []);
+  const frontDoorBuckets = doorPalette.map(() => []);
   const porchConcreteGeos = [];
-  const frontDoorGeos = [];
-  const porchAwningGeos = [];
 
   const drivewayCarSpots = [];
   const backyardPoolSpots = [];
@@ -241,6 +250,7 @@ export function buildDriveways(data, getHeight = () => 0, fencesData = null) {
     let bestFacetDistSq = Infinity;
     let fallbackEdge = null;
     let fallbackDistSq = Infinity;
+    const frontFacets = [];
 
     for (let i = 0; i < pts.length; i++) {
       const [ax, az] = pts[i];
@@ -251,7 +261,7 @@ export function buildDriveways(data, getHeight = () => 0, fencesData = null) {
       const hit = closestPointOnSegment(bestRoad.x, bestRoad.z, ax, az, bx, bz);
       if (hit.distSq < fallbackDistSq) {
         fallbackDistSq = hit.distSq;
-        fallbackEdge = { ax, az, bx, bz, eLen, hit };
+        fallbackEdge = { idx: i, ax, az, bx, bz, eLen, hit };
       }
 
       // Compute outward wall normal pointing away from building centroid
@@ -265,9 +275,12 @@ export function buildDriveways(data, getHeight = () => 0, fencesData = null) {
       }
 
       const facesRoad = wnx * toRoadX + wnz * toRoadZ;
+      if (facesRoad > 0.35 && eLen >= 2.2) {
+        frontFacets.push({ idx: i, ax, az, bx, bz, eLen, hit, wnx, wnz });
+      }
       if (facesRoad > 0.45 && eLen >= 2.8 && hit.distSq < bestFacetDistSq) {
         bestFacetDistSq = hit.distSq;
-        bestFacet = { ax, az, bx, bz, eLen, hit, wnx, wnz };
+        bestFacet = { idx: i, ax, az, bx, bz, eLen, hit, wnx, wnz };
       }
     }
 
@@ -341,12 +354,15 @@ export function buildDriveways(data, getHeight = () => 0, fencesData = null) {
     for (let i = 0; i < pts.length; i++) sumY += getHeight(pts[i][0], pts[i][1]);
     const houseGroundY = sumY / (pts.length + 1);
 
+    // Pick one shared neutral color for both the garage door and matching front entry door
+    const doorColorIdx = Math.floor(hashId(b.id + 'dc') * doorPalette.length) % doorPalette.length;
+
     // 5. Garage Door strictly clamped inside the front facet
     if (canPlaceGarage) {
       const doorH = 2.35;
       const gdX = hx + wallNx * 0.14;
       const gdZ = hz + wallNz * 0.14;
-      appendBox(garageDoorGeos, doorW, doorH, 0.18, gdX, houseGroundY + doorH * 0.5, gdZ, wallYaw);
+      appendBox(garageDoorBuckets[doorColorIdx], doorW, doorH, 0.18, gdX, houseGroundY + doorH * 0.5, gdZ, wallYaw);
     }
 
     // 6. Front Porch & Entry Walkway only where >= 2.5m of free wall remains beside the garage
@@ -372,15 +388,10 @@ export function buildDriveways(data, getHeight = () => 0, fencesData = null) {
       const slabZ = candPz + wallNz * 0.85;
       appendBox(porchConcreteGeos, 2.0, 0.55, 1.5, slabX, porchY + 0.18, slabZ, wallYaw);
 
-      // Front entry door
+      // Front entry door matching the house's garage door neutral color
       const fdX = candPx + wallNx * 0.14;
       const fdZ = candPz + wallNz * 0.14;
-      appendBox(frontDoorGeos, 1.0, 2.15, 0.18, fdX, houseGroundY + 1.25, fdZ, wallYaw);
-
-      // Subtle entry canopy / porch roof overhang
-      const awnX = candPx + wallNx * 0.78;
-      const awnZ = candPz + wallNz * 0.78;
-      appendBox(porchAwningGeos, 2.15, 0.18, 1.45, awnX, houseGroundY + 2.65, awnZ, wallYaw);
+      appendBox(frontDoorBuckets[doorColorIdx], 1.0, 2.15, 0.18, fdX, houseGroundY + 1.25, fdZ, wallYaw);
 
       // Concrete walkway from front porch step cleanly to the near edge of the driveway (no overlap)
       const porchFrontX = candPx + wallNx * 1.55;
@@ -392,6 +403,41 @@ export function buildDriveways(data, getHeight = () => 0, fencesData = null) {
       appendQuadRibbon(walkwayPos, walkwayUV, porchFrontX, porchFrontZ, stepOutX, stepOutZ, 1.05, yWalkway, getHeight, 1);
       if (Math.hypot(driveEdgeX - stepOutX, driveEdgeZ - stepOutZ) > 0.35) {
         appendQuadRibbon(walkwayPos, walkwayUV, stepOutX, stepOutZ, driveEdgeX, driveEdgeZ, 1.05, yWalkway, getHeight, 1);
+      }
+    } else {
+      // L-shaped garage bump-out: place front door & porch on the closest adjacent recessed front wall!
+      let recessedFacet = null;
+      let bestRecDistSq = Infinity;
+      for (const f of frontFacets) {
+        if (f.idx === chosen.idx) continue;
+        if (f.eLen < 2.2) continue;
+        if (f.hit.distSq < bestRecDistSq) {
+          bestRecDistSq = f.hit.distSq;
+          recessedFacet = f;
+        }
+      }
+      if (recessedFacet) {
+        const rx = (recessedFacet.ax + recessedFacet.bx) * 0.5;
+        const rz = (recessedFacet.az + recessedFacet.bz) * 0.5;
+        const rNx = recessedFacet.wnx;
+        const rNz = recessedFacet.wnz;
+        const rYaw = Math.atan2(rNx, rNz);
+        const porchY = getHeight(rx, rz);
+
+        const slabX = rx + rNx * 0.85;
+        const slabZ = rz + rNz * 0.85;
+        appendBox(porchConcreteGeos, Math.min(2.0, recessedFacet.eLen - 0.3), 0.55, 1.5, slabX, porchY + 0.18, slabZ, rYaw);
+
+        const fdX = rx + rNx * 0.14;
+        const fdZ = rz + rNz * 0.14;
+        appendBox(frontDoorBuckets[doorColorIdx], 1.0, 2.15, 0.18, fdX, houseGroundY + 1.25, fdZ, rYaw);
+
+        // Concrete walkway straight out from the recessed front porch toward the street/driveway line
+        const porchFrontX = rx + rNx * 1.55;
+        const porchFrontZ = rz + rNz * 1.55;
+        const stepOutX = rx + rNx * 3.4;
+        const stepOutZ = rz + rNz * 3.4;
+        appendQuadRibbon(walkwayPos, walkwayUV, porchFrontX, porchFrontZ, stepOutX, stepOutZ, 1.05, yWalkway, getHeight, 1);
       }
     }
 
@@ -459,9 +505,9 @@ export function buildDriveways(data, getHeight = () => 0, fencesData = null) {
       }
     }
 
-    // 9. Front-yard tree on ~85% of houses (placed on the front lawn opposite the driveway)
+    // 9. Front-yard tree on ~95% of houses (placed on the front lawn opposite the driveway)
     const rTree = hashId(b.id + 't');
-    if (len >= 6.5 && rTree < 0.85) {
+    if (len >= 5.5 && rTree < 0.95) {
       const lawnShift = -garageSideSign * Math.min(4.6, Math.max(2.6, width * 0.5 + 1.8));
       const setbackFrac = 0.52 + (r * 0.16);
       const tx = hx + ex * lawnShift + ux * Math.min(len - 3.0, Math.max(3.6, len * setbackFrac));
@@ -562,7 +608,7 @@ export function buildDriveways(data, getHeight = () => 0, fencesData = null) {
     const walkMesh = new THREE.Mesh(
       walkGeo,
       new THREE.MeshStandardMaterial({
-        color: 0xc9cbc5,
+        color: 0x9ea2a6,
         roughness: 0.92,
         polygonOffset: true,
         polygonOffsetFactor: -4,
@@ -573,19 +619,41 @@ export function buildDriveways(data, getHeight = () => 0, fencesData = null) {
     group.add(walkMesh);
   }
 
-  // Merge garage doors
-  const mergedGarageDoors = mergeAndDispose(garageDoorGeos);
-  if (mergedGarageDoors) {
-    const mesh = new THREE.Mesh(
-      mergedGarageDoors,
-      new THREE.MeshStandardMaterial({
-        map: createGarageDoorTexture(),
-        roughness: 0.72,
-        metalness: 0.08,
-      })
-    );
-    mesh.receiveShadow = true;
-    group.add(mesh);
+  // Merge garage doors & matching front entry doors by neutral palette color
+  const garageTex = createGarageDoorTexture();
+  const frontDoorTex = createFrontDoorTexture();
+  for (let i = 0; i < doorPalette.length; i++) {
+    const colHex = doorPalette[i];
+
+    const mergedGarage = mergeAndDispose(garageDoorBuckets[i]);
+    if (mergedGarage) {
+      const mesh = new THREE.Mesh(
+        mergedGarage,
+        new THREE.MeshStandardMaterial({
+          map: garageTex,
+          color: colHex,
+          roughness: 0.72,
+          metalness: 0.08,
+        })
+      );
+      mesh.receiveShadow = true;
+      group.add(mesh);
+    }
+
+    const mergedFront = mergeAndDispose(frontDoorBuckets[i]);
+    if (mergedFront) {
+      const mesh = new THREE.Mesh(
+        mergedFront,
+        new THREE.MeshStandardMaterial({
+          map: frontDoorTex,
+          color: colHex,
+          roughness: 0.7,
+          metalness: 0.06,
+        })
+      );
+      mesh.receiveShadow = true;
+      group.add(mesh);
+    }
   }
 
   // Merge concrete porches
@@ -593,31 +661,10 @@ export function buildDriveways(data, getHeight = () => 0, fencesData = null) {
   if (mergedPorches) {
     const mesh = new THREE.Mesh(
       mergedPorches,
-      new THREE.MeshStandardMaterial({ color: 0xc2c3bc, roughness: 0.92 })
+      new THREE.MeshStandardMaterial({ color: 0x969a9e, roughness: 0.92 })
     );
     mesh.castShadow = true;
     mesh.receiveShadow = true;
-    group.add(mesh);
-  }
-
-  // Merge front entry doors
-  const mergedFrontDoors = mergeAndDispose(frontDoorGeos);
-  if (mergedFrontDoors) {
-    const mesh = new THREE.Mesh(
-      mergedFrontDoors,
-      new THREE.MeshStandardMaterial({ color: 0x4a2f24, roughness: 0.75 })
-    );
-    group.add(mesh);
-  }
-
-  // Merge porch awnings
-  const mergedAwnings = mergeAndDispose(porchAwningGeos);
-  if (mergedAwnings) {
-    const mesh = new THREE.Mesh(
-      mergedAwnings,
-      new THREE.MeshStandardMaterial({ color: 0x43474d, roughness: 0.85 })
-    );
-    mesh.castShadow = true;
     group.add(mesh);
   }
 

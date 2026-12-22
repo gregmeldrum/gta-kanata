@@ -402,14 +402,14 @@ export function buildIntersectionsAndPeds(data, getHeight = () => 0) {
   const walkRoutes = (data.roads || [])
     .filter((r) => walkTypes.has(r.type) && r.footway !== 'crossing' && r.points && r.points.length >= 2)
     .map((r) => ({ points: r.points, len: pathLength(r.points) }))
-    .filter((r) => r.len >= 35)
+    .filter((r) => r.len >= 22)
     .sort((a, b) => b.len - a.len)
-    .slice(0, 75);
+    .slice(0, 135);
 
   const peds = [];
   for (let i = 0; i < walkRoutes.length; i++) {
     const route = walkRoutes[i];
-    const walkersHere = route.len > 140 ? 2 : 1;
+    const walkersHere = route.len > 140 ? 4 : 2;
     for (let j = 0; j < walkersHere; j++) {
       peds.push({
         route,

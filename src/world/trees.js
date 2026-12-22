@@ -60,11 +60,47 @@ export function buildTrees(data, getHeight = () => 0, yardTreeSpots = []) {
   const rng = mulberry32(4242);
   const placements = [];
 
-  // Precompute parking-lot, sports-field & playground bounds so trees never spawn inside them
+  // Precompute parking-lot, sports-field, playground & building bounds so trees never spawn inside them
   const playgroundZones = (data.parks || []).filter((p) => p.type === 'playground');
   const excludedBoxes = [...(data.parking || []), ...(data.pitches || []), ...playgroundZones]
     .filter((zone) => zone.points && zone.points.length >= 3)
     .map((zone) => ({ points: zone.points, bounds: polygonBounds(zone.points) }));
+
+  const buildingBoxes = (data.buildings || [])
+    .filter((b) => b.points && b.points.length >= 3)
+    .map((b) => ({
+      points: b.points,
+      holes: b.holes || null,
+      bounds: polygonBounds(b.points),
+    }));
+
+  function isInsideAnyBuilding(x, z) {
+    const wallPad = 1.8;
+    const wallPadSq = wallPad * wallPad;
+    for (let i = 0; i < buildingBoxes.length; i++) {
+      const { points, holes, bounds } = buildingBoxes[i];
+      if (
+        x < bounds.minX - wallPad ||
+        x > bounds.maxX + wallPad ||
+        z < bounds.minZ - wallPad ||
+        z > bounds.maxZ + wallPad
+      ) {
+        continue;
+      }
+      if (pointInPolygon(x, z, points)) {
+        // Allow trees inside open courtyard holes (e.g., Venvi Stonehaven)
+        if (holes && holes.some((h) => pointInPolygon(x, z, h))) continue;
+        return true;
+      }
+      // Also keep tree trunks at least 1.8m outside building walls so canopies don't clip into siding
+      for (let k = 0; k < points.length; k++) {
+        const [ax, az] = points[k];
+        const [bx, bz] = points[(k + 1) % points.length];
+        if (distSqPointToSegment(x, z, ax, az, bx, bz) < wallPadSq) return true;
+      }
+    }
+    return false;
+  }
 
   // Precompute Hydro One power-line easement segments (Hydro clears tall trees under high-voltage lines)
   const powerSegs = [];
@@ -154,6 +190,7 @@ export function buildTrees(data, getHeight = () => 0, yardTreeSpots = []) {
   function isInExcludedZone(x, z) {
     if (isInPowerEasement(x, z)) return true;
     if (isOnRoadOrPath(x, z)) return true;
+    if (isInsideAnyBuilding(x, z)) return true;
     for (let i = 0; i < excludedBoxes.length; i++) {
       const { points, bounds } = excludedBoxes[i];
       if (x < bounds.minX || x > bounds.maxX || z < bounds.minZ || z > bounds.maxZ) continue;

@@ -187,3 +187,111 @@ button.active {
     transform: rotate(360deg);
   }
 }
+
+#hover-tooltip {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 30;
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 11px;
+  border-radius: 9px;
+  background: rgba(15, 20, 28, 0.88);
+  border: 1px solid rgba(255, 224, 178, 0.28);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+#hover-tooltip.visible {
+  opacity: 1;
+}
+
+#hover-tooltip .tt-cat {
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+  padding-left: 6px;
+  border-left: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+.tt-dot,
+.pin-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: #f59e0b;
+}
+
+.kind-school .pin-dot,
+.tt-dot.kind-school {
+  background: #38bdf8;
+}
+
+.kind-community .pin-dot,
+.tt-dot.kind-community {
+  background: #f59e0b;
+}
+
+.kind-retail .pin-dot,
+.tt-dot.kind-retail {
+  background: #fb7185;
+}
+
+.kind-park .pin-dot,
+.tt-dot.kind-park {
+  background: #4ade80;
+}
+
+.tt-dot.kind-street {
+  background: #94a3b8;
+}
+
+#landmark-pins {
+  position: fixed;
+  inset: 0;
+  z-index: 8;
+  pointer-events: none;
+  overflow: hidden;
+  display: none;
+}
+
+.landmark-pin {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: rgba(15, 20, 28, 0.8);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: #f8fafc;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.landmark-pin:hover {
+  background: rgba(30, 41, 59, 0.96);
+  border-color: rgba(245, 158, 11, 0.7);
+}
+

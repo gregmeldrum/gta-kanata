@@ -14,6 +14,7 @@ import { buildStreetProps } from './world/streetProps.js';
 import { buildIntersectionsAndPeds } from './world/intersectionsAndPeds.js';
 import { buildTraffic } from './world/traffic.js';
 import { createSnowSystem } from './world/snow.js';
+import { createLandmarksUI } from './world/landmarks.js';
 
 const LIGHTING_PRESETS = {
   golden: {
@@ -125,10 +126,12 @@ const snowTex = createSnowTexture();
 // Dynamic world handles
 let terrainMesh = null;
 let snowSetters = [];
+let setChristmasLights = null;
 let windowMaterials = [];
 let streetProps = null;
 let intersectionsAndPeds = null;
 let traffic = null;
+let landmarksUI = null;
 let activeLightingMode = 'day';
 let snowEnabled = false;
 let activeCameraMode = 'overview';
@@ -196,6 +199,9 @@ function applyLighting(mode) {
   }
   if (streetProps?.poolMat) {
     streetProps.poolMat.opacity = mode === 'dusk' ? 0.65 : mode === 'golden' ? 0.12 : 0.0;
+  }
+  if (setChristmasLights) {
+    setChristmasLights(snowEnabled && mode === 'dusk');
   }
 }
 
@@ -271,6 +277,16 @@ if (snowBtn) {
     const next = !snowEnabled;
     snowBtn.classList.toggle('active', next);
     setSnowMode(next);
+  });
+}
+
+let labelsEnabled = false;
+const labelsBtn = document.getElementById('btn-labels');
+if (labelsBtn) {
+  labelsBtn.addEventListener('click', () => {
+    labelsEnabled = !labelsEnabled;
+    labelsBtn.classList.toggle('active', labelsEnabled);
+    if (landmarksUI) landmarksUI.setPinsVisible(labelsEnabled);
   });
 }
 
@@ -358,6 +374,7 @@ async function loadWorld() {
     const buildingsResult = buildBuildings(data, facadeManifest, getGroundHeight);
     scene.add(buildingsResult.group);
     windowMaterials = buildingsResult.windowMaterials;
+    setChristmasLights = buildingsResult.setChristmasLightsVisible;
 
     const treesResult = buildTrees(data, getGroundHeight, drivewaysResult.yardTreeSpots);
     scene.add(treesResult.group);
@@ -385,6 +402,23 @@ async function loadWorld() {
 
     traffic = buildTraffic(data, getGroundHeight);
     scene.add(traffic.group);
+
+    landmarksUI = createLandmarksUI({
+      data,
+      camera,
+      renderer,
+      getHeight: getGroundHeight,
+      onFlyTo(x, z) {
+        activeCameraMode = 'overview';
+        document.querySelectorAll('[data-cam]').forEach((b) => b.classList.remove('active'));
+        const ty = getGroundHeight(x, z);
+        cameraTransition = {
+          pos: new THREE.Vector3(x + 75, ty + 62, z + 85),
+          target: new THREE.Vector3(x, ty + 6, z),
+        };
+      },
+    });
+    if (labelsEnabled) landmarksUI.setPinsVisible(true);
 
     applyLighting('day');
 
@@ -414,6 +448,7 @@ function animate() {
   if (traffic) traffic.update(dt);
   if (intersectionsAndPeds) intersectionsAndPeds.update(dt);
   snowSystem.update(dt, controls.target.x, controls.target.y, controls.target.z);
+  if (landmarksUI) landmarksUI.update();
 
   if (activeCameraMode === 'chase' && traffic && traffic.group.children.length > 0) {
     const heroCar = traffic.group.children[0];
