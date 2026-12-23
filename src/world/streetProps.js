@@ -74,6 +74,51 @@ export function buildStreetProps(data, drivewayCarSpots = [], getHeight = () => 
     unclassified: 7.5,
     residential: 7.2,
   };
+  const allClearWidths = {
+    ...roadWidths,
+    service: 5.2,
+  };
+
+  // Precompute all road segments so no streetlight pole ever lands on an intersecting or curved road
+  const roadSegs = [];
+  for (const r of data.roads || []) {
+    const rw = allClearWidths[r.type];
+    if (!rw || !r.points || r.points.length < 2) continue;
+    const clear = rw * 0.5 + 0.65;
+    const clearSq = clear * clear;
+    for (let i = 0; i < r.points.length - 1; i++) {
+      const [ax, az] = r.points[i];
+      const [bx, bz] = r.points[i + 1];
+      roadSegs.push({
+        ax,
+        az,
+        bx,
+        bz,
+        clearSq,
+        minX: Math.min(ax, bx) - clear,
+        maxX: Math.max(ax, bx) + clear,
+        minZ: Math.min(az, bz) - clear,
+        maxZ: Math.max(az, bz) + clear,
+      });
+    }
+  }
+
+  function isClearOfAllRoads(x, z) {
+    for (let i = 0; i < roadSegs.length; i++) {
+      const s = roadSegs[i];
+      if (x < s.minX || x > s.maxX || z < s.minZ || z > s.maxZ) continue;
+      const dx = s.bx - s.ax;
+      const dz = s.bz - s.az;
+      const lenSq = dx * dx + dz * dz;
+      let t = lenSq > 1e-6 ? ((x - s.ax) * dx + (z - s.az) * dz) / lenSq : 0;
+      if (t < 0) t = 0;
+      else if (t > 1) t = 1;
+      const px = s.ax + dx * t;
+      const pz = s.az + dz * t;
+      if ((x - px) * (x - px) + (z - pz) * (z - pz) < s.clearSq) return false;
+    }
+    return true;
+  }
 
   const occupiedCells = new Set();
   const cellKey = (x, z) => `${Math.floor(x / 30)},${Math.floor(z / 30)}`;
@@ -103,18 +148,31 @@ export function buildStreetProps(data, drivewayCarSpots = [], getHeight = () => 
         const px = x0 + dx * d;
         const pz = z0 + dz * d;
         const offset = w * 0.5 + 1.1;
-        const lx = px + nx * offset * sideFlip;
-        const lz = pz + nz * offset * sideFlip;
 
-        const key = cellKey(lx, lz);
-        if (!occupiedCells.has(key)) {
-          occupiedCells.add(key);
-          // Point arm back toward the road centerline
-          const toRoadX = -nx * sideFlip;
-          const toRoadZ = -nz * sideFlip;
-          const yaw = Math.atan2(toRoadX, toRoadZ);
-          lampPlacements.push({ x: lx, z: lz, yaw, toRoadX, toRoadZ });
-          sideFlip *= -1;
+        // Try preferred side, then opposite side if blocked by an intersecting road
+        let chosenSide = 0;
+        for (const candidate of [sideFlip, -sideFlip]) {
+          const cx = px + nx * offset * candidate;
+          const cz = pz + nz * offset * candidate;
+          if (isClearOfAllRoads(cx, cz)) {
+            chosenSide = candidate;
+            break;
+          }
+        }
+
+        if (chosenSide !== 0) {
+          const lx = px + nx * offset * chosenSide;
+          const lz = pz + nz * offset * chosenSide;
+          const key = cellKey(lx, lz);
+          if (!occupiedCells.has(key)) {
+            occupiedCells.add(key);
+            // Point arm back toward the road centerline
+            const toRoadX = -nx * chosenSide;
+            const toRoadZ = -nz * chosenSide;
+            const yaw = Math.atan2(toRoadX, toRoadZ);
+            lampPlacements.push({ x: lx, z: lz, yaw, toRoadX, toRoadZ });
+            sideFlip = -chosenSide;
+          }
         }
         d += spacing;
       }

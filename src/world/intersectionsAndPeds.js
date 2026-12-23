@@ -299,7 +299,65 @@ export function buildIntersectionsAndPeds(data, getHeight = () => 0) {
   }
 
   const stopPlacements = [];
+  const nearExistingStop = (x, z) => {
+    for (let i = 0; i < stopPlacements.length; i++) {
+      if ((stopPlacements[i].x - x) ** 2 + (stopPlacements[i].z - z) ** 2 < 3.5 * 3.5) return true;
+    }
+    return false;
+  };
+
   for (const s of data.stopSigns || []) {
+    // Check if this OSM stop node sits directly at a multi-leg road intersection (e.g., 4-way stop)
+    const rawLegs = [];
+    for (let i = 0; i < roadSegs.length; i++) {
+      const seg = roadSegs[i];
+      if ((seg.ax - s.x) ** 2 + (seg.az - s.z) ** 2 < 3.5 * 3.5) {
+        const len = Math.hypot(seg.bx - seg.ax, seg.bz - seg.az) || 1;
+        rawLegs.push({ dx: (seg.bx - seg.ax) / len, dz: (seg.bz - seg.az) / len, w: seg.width });
+      } else if ((seg.bx - s.x) ** 2 + (seg.bz - s.z) ** 2 < 3.5 * 3.5) {
+        const len = Math.hypot(seg.ax - seg.bx, seg.az - seg.bz) || 1;
+        rawLegs.push({ dx: (seg.ax - seg.bx) / len, dz: (seg.az - seg.bz) / len, w: seg.width });
+      }
+    }
+
+    // Deduplicate legs pointing in nearly the same direction (< 35 deg)
+    const legs = [];
+    for (const leg of rawLegs) {
+      if (!legs.some((l) => l.dx * leg.dx + l.dz * leg.dz > 0.82)) {
+        legs.push(leg);
+      }
+    }
+
+    if (legs.length >= 3) {
+      const maxW = Math.max(...legs.map((l) => l.w));
+      // On a 3-way T where a narrower side street meets a wider collector, sign the side street;
+      // on a 4-way or equal-class 3-way intersection, sign every approaching corner!
+      const sideOnly = legs.length === 3 && legs.some((l) => l.w < maxW - 1.5);
+      const signedLegs = sideOnly ? legs.filter((l) => l.w < maxW - 1.5) : legs;
+
+      for (const leg of signedLegs) {
+        // Approaching driver travels (-dx, -dz) toward the intersection; right-hand curb is (dz, -dx)
+        const rx = leg.dz;
+        const rz = -leg.dx;
+        const backOff = maxW * 0.5 + 2.2;
+        const curbOff = leg.w * 0.5 + 0.95;
+        let px = s.x + leg.dx * backOff + rx * curbOff;
+        let pz = s.z + leg.dz * backOff + rz * curbOff;
+
+        // Ensure pole is cleanly off ALL intersecting road asphalt
+        for (let step = 0; step < 6 && !isClearOfAllRoads(px, pz, 0.65); step++) {
+          px += leg.dx * 1.1 + rx * 0.6;
+          pz += leg.dz * 1.1 + rz * 0.6;
+        }
+        if (isClearOfAllRoads(px, pz, 0.35) && !nearExistingStop(px, pz)) {
+          // Front face (+Z) points along (dx, dz) straight toward approaching drivers
+          stopPlacements.push({ x: px, z: pz, yaw: Math.atan2(leg.dx, leg.dz) });
+        }
+      }
+      continue;
+    }
+
+    // Standard single-approach stop node along a road segment
     const nearest = closestRoadSegment(s.x, s.z, roadSegs);
     let sx = s.x;
     let sz = s.z;
@@ -335,10 +393,17 @@ export function buildIntersectionsAndPeds(data, getHeight = () => 0) {
       const curbOff = nearest.width * 0.5 + 0.95;
       sx = nearest.x + rx * curbOff;
       sz = nearest.z + rz * curbOff;
+      // Nudge back/outward if touching a crossing road
+      for (let step = 0; step < 5 && !isClearOfAllRoads(sx, sz, 0.6); step++) {
+        sx += -ux * 1.1 + rx * 0.5;
+        sz += -uz * 1.1 + rz * 0.5;
+      }
       // Front face (+Z) faces opposite to travel direction, squarely toward approaching drivers
       yaw = Math.atan2(-ux, -uz);
     }
-    stopPlacements.push({ x: sx, z: sz, yaw });
+    if (isClearOfAllRoads(sx, sz, 0.35) && !nearExistingStop(sx, sz)) {
+      stopPlacements.push({ x: sx, z: sz, yaw });
+    }
   }
 
   if (stopPlacements.length > 0) {
