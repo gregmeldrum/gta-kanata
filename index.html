@@ -17,25 +17,24 @@
     </div>
 
     <div id="hud-controls" class="hud-panel">
-      <div class="control-group">
-        <span class="label">Camera</span>
-        <button data-cam="overview" class="active">Overview</button>
-        <button data-cam="chase">Chase</button>
-        <button data-cam="street">Street</button>
-        <button data-cam="plaza">Plaza</button>
+      <div class="cam-select-wrap">
+        <select id="cam-select" aria-label="Camera view">
+          <option value="overview" selected>Overview</option>
+          <option value="street">Street</option>
+          <option value="chase">Chase</option>
+          <option value="plaza">Plaza</option>
+        </select>
       </div>
       <div class="divider"></div>
-      <div class="control-group">
-        <span class="label">Light</span>
-        <button data-time="golden">Golden</button>
-        <button data-time="day" class="active">Day</button>
-        <button data-time="dusk">Dusk</button>
-      </div>
-      <div class="divider"></div>
-      <div class="control-group">
-        <button id="btn-labels" data-labels="false">Labels</button>
-        <button id="btn-snow" data-snow="false">Snow</button>
-      </div>
+      <button id="btn-time" title="Cycle lighting (Day / Golden / Dusk)">
+        <span class="btn-icon">☀</span><span class="btn-label">Day</span>
+      </button>
+      <button id="btn-snow" data-snow="false" title="Toggle Snow Mode">
+        <span class="btn-icon">❄</span><span class="btn-label">Snow</span>
+      </button>
+      <button id="btn-labels" data-labels="false" title="Toggle Landmark Labels">
+        <span class="btn-icon">📍</span><span class="btn-label">Labels</span>
+      </button>
     </div>
 
     <div id="landmark-pins"></div>

@@ -227,10 +227,10 @@ function setCameraMode(mode) {
   } else if (mode === 'street') {
     // Ground-level view on Stonehaven Dr looking west toward Bridlewood Plaza & Steeple Chase Dr
     const cy = getGroundHeight(-85, -210);
-    const ty = getGroundHeight(-225, -210);
+    const ty = getGroundHeight(-125, -210);
     cameraTransition = {
-      pos: new THREE.Vector3(-85, cy + 3.2, -210),
-      target: new THREE.Vector3(-225, ty + 3.5, -210),
+      pos: new THREE.Vector3(-85, cy + 3.8, -210),
+      target: new THREE.Vector3(-125, ty + 1.5, -210),
     };
   } else if (mode === 'plaza') {
     const cy = getGroundHeight(-196, -222);
@@ -244,33 +244,40 @@ function setCameraMode(mode) {
   }
 }
 
+const camSelect = document.getElementById('cam-select');
+
 // Cancel camera transition if user grabs OrbitControls
 controls.addEventListener('start', () => {
   cameraTransition = null;
   if (activeCameraMode === 'chase') {
     activeCameraMode = 'overview';
-    document.querySelectorAll('[data-cam]').forEach((b) => {
-      b.classList.toggle('active', b.dataset.cam === 'overview');
-    });
+    if (camSelect) camSelect.value = 'overview';
   }
 });
 
-// UI controls
-document.querySelectorAll('[data-cam]').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    document.querySelectorAll('[data-cam]').forEach((b) => b.classList.remove('active'));
-    btn.classList.add('active');
-    setCameraMode(btn.dataset.cam);
+// UI controls — compact 4-pill bar
+if (camSelect) {
+  camSelect.addEventListener('change', () => {
+    setCameraMode(camSelect.value);
+    camSelect.blur();
   });
-});
+}
 
-document.querySelectorAll('[data-time]').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    document.querySelectorAll('[data-time]').forEach((b) => b.classList.remove('active'));
-    btn.classList.add('active');
-    applyLighting(btn.dataset.time);
+const TIME_MODES = [
+  { id: 'day', icon: '☀', label: 'Day' },
+  { id: 'golden', icon: '🌅', label: 'Golden' },
+  { id: 'dusk', icon: '🌙', label: 'Dusk' },
+];
+let timeIdx = 0;
+const timeBtn = document.getElementById('btn-time');
+if (timeBtn) {
+  timeBtn.addEventListener('click', () => {
+    timeIdx = (timeIdx + 1) % TIME_MODES.length;
+    const t = TIME_MODES[timeIdx];
+    timeBtn.innerHTML = `<span class="btn-icon">${t.icon}</span><span class="btn-label">${t.label}</span>`;
+    applyLighting(t.id);
   });
-});
+}
 
 const snowBtn = document.getElementById('btn-snow');
 if (snowBtn) {
@@ -342,14 +349,13 @@ if (joystickEl && joystickKnob) {
   joystickEl.addEventListener('pointerdown', (e) => {
     e.preventDefault();
     e.stopPropagation();
+    cameraTransition = null;
     joyPointerId = e.pointerId;
     joystickEl.setPointerCapture(e.pointerId);
     joystickEl.classList.add('active');
     if (activeCameraMode === 'chase') {
       activeCameraMode = 'overview';
-      document.querySelectorAll('[data-cam]').forEach((b) => {
-        b.classList.toggle('active', b.dataset.cam === 'overview');
-      });
+      if (camSelect) camSelect.value = 'overview';
     }
     updateJoystick(e.clientX, e.clientY);
   });
@@ -409,11 +415,14 @@ function updateKeyboardPan(dt) {
   }
 
   if (moveF !== 0 || moveR !== 0) {
-    const speed = (shiftHeld ? 160 : 95) * dt;
+    const baseSpeed = activeCameraMode === 'street' ? (shiftHeld ? 120 : 60) : shiftHeld ? 160 : 95;
+    const speed = baseSpeed * dt;
     camera.getWorldDirection(forwardVec);
     forwardVec.y = 0;
     if (forwardVec.lengthSq() > 1e-6) forwardVec.normalize();
     rightVec.crossVectors(forwardVec, upVec).normalize();
+
+    const prevGroundY = activeCameraMode === 'street' ? getGroundHeight(camera.position.x, camera.position.z) : 0;
 
     panDelta
       .set(0, 0, 0)
@@ -421,6 +430,19 @@ function updateKeyboardPan(dt) {
       .addScaledVector(rightVec, moveR * speed);
     camera.position.add(panDelta);
     controls.target.add(panDelta);
+
+    // In Street view, ride the terrain elevation up/down and stay within comfortable height thresholds
+    if (activeCameraMode === 'street') {
+      const newGroundY = getGroundHeight(camera.position.x, camera.position.z);
+      let dy = newGroundY - prevGroundY;
+      const nextY = camera.position.y + dy;
+      const minY = newGroundY + 2.6;
+      const maxY = newGroundY + 10.0;
+      if (nextY < minY) dy += minY - nextY;
+      else if (nextY > maxY) dy += maxY - nextY;
+      camera.position.y += dy;
+      controls.target.y += dy;
+    }
   }
 }
 
@@ -573,11 +595,16 @@ function animate() {
     );
     controls.target.lerp(lookTarget, 1 - Math.exp(-dt * 5.0));
   } else if (cameraTransition) {
-    const alpha = 1 - Math.exp(-dt * 3.8);
-    camera.position.lerp(cameraTransition.pos, alpha);
-    controls.target.lerp(cameraTransition.target, alpha);
-    if (camera.position.distanceTo(cameraTransition.pos) < 0.8) {
+    if (joyX !== 0 || joyY !== 0 || keys.size > 0) {
       cameraTransition = null;
+      updateKeyboardPan(dt);
+    } else {
+      const alpha = 1 - Math.exp(-dt * 3.8);
+      camera.position.lerp(cameraTransition.pos, alpha);
+      controls.target.lerp(cameraTransition.target, alpha);
+      if (camera.position.distanceTo(cameraTransition.pos) < 1.2) {
+        cameraTransition = null;
+      }
     }
   } else {
     updateKeyboardPan(dt);

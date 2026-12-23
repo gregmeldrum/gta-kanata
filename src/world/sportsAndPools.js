@@ -178,6 +178,7 @@ export function buildSportsAndPools(data, backyardPoolSpots = [], getHeight = ()
   const skateGeos = [];
   const playgroundPadGeos = [];
   const whiteMetalGeos = [];
+  const chainLinkGeos = [];
   const concretePropGeos = [];
   const playRedGeos = [];
   const playBlueGeos = [];
@@ -224,11 +225,66 @@ export function buildSportsAndPools(data, backyardPoolSpots = [], getHeight = ()
       }
     } else if (sport.includes('baseball') || sport.includes('softball')) {
       baseballGeos.push(field.geo);
-      // Add stylized curved/angled backstop behind home plate
-      const gy = getHeight(field.cx, field.cz);
-      const bx = field.cx - field.cosA * field.spanU * 0.26 + field.sinA * field.spanV * 0.24;
-      const bz = field.cz - field.sinA * field.spanU * 0.26 - field.cosA * field.spanV * 0.24;
-      appendBox(whiteMetalGeos, 0.2, 3.8, 7.0, bx, gy + 1.9, bz, -field.angle + Math.PI * 0.25);
+      // Grounded 3-panel chain-link backstop cage cradling home plate and facing the outfield
+      let bx = field.cx - field.cosA * field.spanU * 0.26 + field.sinA * field.spanV * 0.24;
+      let bz = field.cz - field.sinA * field.spanU * 0.26 - field.cosA * field.spanV * 0.24;
+      const toOutX = field.cx - bx;
+      const toOutZ = field.cz - bz;
+      const toOutLen = Math.hypot(toOutX, toOutZ) || 1;
+      const fx = toOutX / toOutLen; // Unit vector pointing from home plate toward center field
+      const fz = toOutZ / toOutLen;
+      const tx = -fz; // Unit tangent perpendicular to home->outfield axis
+      const tz = fx;
+
+      // Tuck backstop 3.5m behind home plate so it sits cleanly outside the baselines
+      bx -= fx * 3.5;
+      bz -= fz * 3.5;
+      const postRotY = Math.atan2(fx, fz);
+      const toWorld = (lx, lz) => [bx + lx * fx + lz * tx, bz + lx * fz + lz * tz];
+
+      // 4 post positions: center panel (5.2m) behind home plate + two 35° wings angling toward 1st & 3rd base
+      const localPosts = [
+        [1.95, -5.4],
+        [0, -2.6],
+        [0, 2.6],
+        [1.95, 5.4],
+      ];
+      const worldPosts = localPosts.map(([lx, lz]) => {
+        const [wx, wz] = toWorld(lx, lz);
+        return { x: wx, z: wz, y: getHeight(wx, wz) };
+      });
+      const baseGy = Math.min(...worldPosts.map((p) => p.y));
+      const postH = 3.8;
+
+      // Vertical galvanized steel posts embedded 0.5m into ground
+      for (const p of worldPosts) {
+        appendBox(whiteMetalGeos, 0.14, postH + 0.5, 0.14, p.x, baseGy + postH * 0.5 - 0.25, p.z, postRotY);
+      }
+
+      // 3 panels: top/mid/bottom rails + semi-transparent chain-link mesh
+      for (let i = 0; i < 3; i++) {
+        const a = worldPosts[i];
+        const b = worldPosts[i + 1];
+        const mx = (a.x + b.x) * 0.5;
+        const mz = (a.z + b.z) * 0.5;
+        const segLen = Math.hypot(b.x - a.x, b.z - a.z);
+        const segRotY = Math.atan2(b.x - a.x, b.z - a.z);
+
+        // Top, middle, and bottom horizontal rails
+        appendBox(whiteMetalGeos, 0.1, 0.1, segLen, mx, baseGy + postH, mz, segRotY);
+        appendBox(whiteMetalGeos, 0.08, 0.08, segLen, mx, baseGy + postH * 0.5, mz, segRotY);
+        appendBox(whiteMetalGeos, 0.08, 0.08, segLen, mx, baseGy + 0.12, mz, segRotY);
+
+        // Semi-transparent chain-link fence panel
+        const panelGeo = new THREE.PlaneGeometry(segLen, postH - 0.12);
+        const uv = panelGeo.attributes.uv;
+        for (let k = 0; k < uv.count; k++) {
+          uv.setXY(k, uv.getX(k) * segLen * 2.5, uv.getY(k) * (postH - 0.12) * 2.5);
+        }
+        panelGeo.rotateY(segRotY + Math.PI * 0.5);
+        panelGeo.translate(mx, baseGy + postH * 0.5 + 0.06, mz);
+        chainLinkGeos.push(panelGeo);
+      }
     } else if (sport.includes('skateboard')) {
       skateGeos.push(field.geo);
       // Add stylized concrete skate ramps / quarter-pipes
@@ -369,6 +425,42 @@ export function buildSportsAndPools(data, backyardPoolSpots = [], getHeight = ()
     new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.4, metalness: 0.3 }),
     true
   );
+
+  // Procedural diamond chain-link fence texture for baseball backstops
+  if (chainLinkGeos.length) {
+    const c = document.createElement('canvas');
+    c.width = 64;
+    c.height = 64;
+    const ctx = c.getContext('2d');
+    ctx.clearRect(0, 0, 64, 64);
+    ctx.strokeStyle = 'rgba(210, 218, 226, 0.72)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(64, 64);
+    ctx.moveTo(64, 0);
+    ctx.lineTo(0, 64);
+    ctx.stroke();
+    const chainTex = new THREE.CanvasTexture(c);
+    chainTex.wrapS = THREE.RepeatWrapping;
+    chainTex.wrapT = THREE.RepeatWrapping;
+    chainTex.colorSpace = THREE.SRGBColorSpace;
+
+    const mergedChain = mergeAndDispose(chainLinkGeos);
+    if (mergedChain) {
+      const chainMat = new THREE.MeshStandardMaterial({
+        map: chainTex,
+        transparent: true,
+        opacity: 0.85,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        roughness: 0.5,
+        metalness: 0.4,
+      });
+      const chainMesh = new THREE.Mesh(mergedChain, chainMat);
+      group.add(chainMesh);
+    }
+  }
 
   addMerged(
     concretePropGeos,
