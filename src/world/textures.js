@@ -1014,9 +1014,9 @@ export function createSchoolFacadeTexture({
 }
 
 /**
- * Generates a 3-story light beige stone retirement-residence facade texture
- * (Venvi Stonehaven) with dense white-framed windows, sliding balcony doors,
- * white-barred balconies on upper floors, and warm Dusk interior glow.
+ * Generates a 2-story light beige stone retirement-residence facade texture
+ * (Venvi Stonehaven) with dense white-framed multi-pane windows, white-barred
+ * balconies & ground-floor patio railings, and warm Dusk interior glow.
  */
 export function createVenviFacadeTexture() {
   const w = 256;
@@ -1036,49 +1036,57 @@ export function createVenviFacadeTexture() {
   actx.fillRect(0, 0, w, h);
 
   // Subtle horizontal stone ashlar courses & block tonal variety
-  for (let y = 0; y < h; y += 10) {
-    const off = ((y / 10) % 2) * 14;
+  for (let y = 0; y < h; y += 11) {
+    const off = ((y / 11) % 2) * 14;
     for (let x = -off; x < w; x += 28) {
       const t = rng();
       if (t < 0.35) {
         actx.fillStyle = 'rgba(0,0,0,0.045)';
-        actx.fillRect(x + 1, y + 1, 26, 8);
+        actx.fillRect(x + 1, y + 1, 26, 9);
       } else if (t > 0.7) {
         actx.fillStyle = 'rgba(255,255,255,0.06)';
-        actx.fillRect(x + 1, y + 1, 26, 8);
+        actx.fillRect(x + 1, y + 1, 26, 9);
       }
     }
     actx.fillStyle = 'rgba(130, 120, 105, 0.22)';
     actx.fillRect(0, y, w, 1);
     for (let x = off; x < w; x += 28) {
-      actx.fillRect(x, y, 1, 10);
+      actx.fillRect(x, y, 1, 11);
     }
   }
 
-  // 3 stories per tile (~10.5m tall), 4 dense window/balcony bays wide (~12m)
-  const rows = 3;
+  // 2 stories per tile (6.8m tall), 4 dense window/balcony bays wide (~12m)
+  const rows = 2;
   const cols = 4;
   const rowH = h / rows;
   const colW = w / cols;
 
+  // Subtle soffit trim at top under eaves
+  actx.fillStyle = '#eae6dc';
+  actx.fillRect(0, 0, w, 6);
+
   for (let r = 0; r < rows; r++) {
     const y0 = Math.round(r * rowH);
-    // Subtle stone stringcourse belt between floors
-    actx.fillStyle = '#cbc1ae';
-    actx.fillRect(0, y0, w, 4);
+    // Stone stringcourse / porch overhang line between 1st and 2nd floor
+    if (r === 1) {
+      actx.fillStyle = '#8b7f6e';
+      actx.fillRect(0, y0 - 3, w, 6);
+      actx.fillStyle = 'rgba(0,0,0,0.18)';
+      actx.fillRect(0, y0 + 3, w, 4);
+    }
 
     for (let col = 0; col < cols; col++) {
       const x0 = Math.round(col * colW);
-      const isBalconyBay = col % 2 === 1 && r < 2; // Alternating balcony bays on upper floors
+      const isBalconyBay = col % 2 === 1;
 
-      const ww = isBalconyBay ? 44 : 38;
-      const wh = isBalconyBay ? 58 : 44;
+      const ww = isBalconyBay ? 44 : 40;
+      const wh = isBalconyBay ? 76 : 62;
       const wx = x0 + Math.round((colW - ww) / 2);
-      const wy = y0 + (isBalconyBay ? 16 : 18);
+      const wy = y0 + (isBalconyBay ? 24 : 26);
 
       // Crisp white window framing
       actx.fillStyle = '#f8f8f6';
-      actx.fillRect(wx - 3, wy - 3, ww + 6, wh + 6);
+      actx.fillRect(wx - 4, wy - 4, ww + 8, wh + 8);
 
       // Window glass
       const lit = rng() > 0.35;
@@ -1094,12 +1102,11 @@ export function createVenviFacadeTexture() {
       actx.closePath();
       actx.fill();
 
-      // White mullions
+      // White multi-pane mullions (3-wide colonial panes)
       actx.fillStyle = '#f5f5f2';
-      actx.fillRect(wx + ww / 2 - 1, wy, 2, wh);
-      if (!isBalconyBay) {
-        actx.fillRect(wx, wy + wh / 2 - 1, ww, 2);
-      }
+      actx.fillRect(wx + Math.round(ww / 3) - 1, wy, 2, wh);
+      actx.fillRect(wx + Math.round((ww * 2) / 3) - 1, wy, 2, wh);
+      actx.fillRect(wx, wy + Math.round(wh * 0.45), ww, 2);
 
       // Warm Dusk window glow
       if (lit) {
@@ -1107,29 +1114,29 @@ export function createVenviFacadeTexture() {
         ectx.fillRect(wx + 2, wy + 2, ww - 4, wh - 4);
       }
 
-      // White-barred balcony railing on balcony bays
+      // White-barred balcony railing (2nd floor) or patio railing (ground floor)
       if (isBalconyBay) {
-        const bx = wx - 5;
-        const bw = ww + 10;
-        const railTop = wy + wh - 24;
-        const railBot = wy + wh + 4;
+        const bx = wx - 6;
+        const bw = ww + 12;
+        const railTop = wy + wh - 30;
+        const railBot = wy + wh + 6;
 
         // Subtle shadow behind balcony slab
         actx.fillStyle = 'rgba(0, 0, 0, 0.22)';
         actx.fillRect(bx, railBot, bw, 4);
 
-        // White concrete balcony floor slab
+        // White concrete slab
         actx.fillStyle = '#ece9e1';
-        actx.fillRect(bx, railBot - 4, bw, 5);
+        actx.fillRect(bx, railBot - 5, bw, 6);
 
         // Crisp white top & bottom horizontal railing bars
         actx.fillStyle = '#ffffff';
         actx.fillRect(bx, railTop, bw, 3);
-        actx.fillRect(bx, railBot - 6, bw, 2);
+        actx.fillRect(bx, railBot - 7, bw, 2);
 
         // Vertical white picket bars
-        for (let px = bx + 2; px <= bx + bw - 3; px += 6) {
-          actx.fillRect(px, railTop, 2, railBot - railTop - 4);
+        for (let px = bx + 2; px <= bx + bw - 3; px += 5) {
+          actx.fillRect(px, railTop, 2, railBot - railTop - 5);
         }
       }
     }

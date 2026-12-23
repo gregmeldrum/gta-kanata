@@ -396,6 +396,116 @@ function buildPitchedRoofGeometry(points, baseHeight, roofHeight) {
 }
 
 /**
+ * Builds a pitched/hipped shingle roof over a complex or courtyard footprint
+ * (like Venvi Stonehaven) by subdividing the 2D shape triangles and lifting
+ * interior vertices proportionally to their distance from the nearest eave wall.
+ */
+function buildCourtyardPitchedRoofGeometry(points, baseHeight, holeRings = [], maxRise = 4.2, slope = 0.45) {
+  const flatGeo = buildFlatRoofGeometry(points, baseHeight, holeRings);
+  const posAttr = flatGeo.attributes.position;
+  const idx = flatGeo.index;
+
+  // Collect raw triangles as [[x,z], [x,z], [x,z]]
+  let tris = [];
+  if (idx) {
+    for (let i = 0; i < idx.count; i += 3) {
+      const a = idx.getX(i);
+      const b = idx.getX(i + 1);
+      const c = idx.getX(i + 2);
+      tris.push([
+        [posAttr.getX(a), posAttr.getZ(a)],
+        [posAttr.getX(b), posAttr.getZ(b)],
+        [posAttr.getX(c), posAttr.getZ(c)],
+      ]);
+    }
+  } else {
+    for (let i = 0; i < posAttr.count; i += 3) {
+      tris.push([
+        [posAttr.getX(i), posAttr.getZ(i)],
+        [posAttr.getX(i + 1), posAttr.getZ(i + 1)],
+        [posAttr.getX(i + 2), posAttr.getZ(i + 2)],
+      ]);
+    }
+  }
+  flatGeo.dispose();
+
+  // Subdivide long edges so the interior hip ridges are smooth & crisp
+  const maxEdgeSq = 4.5 * 4.5;
+  for (let pass = 0; pass < 5; pass++) {
+    const next = [];
+    let splitAny = false;
+    for (const [p0, p1, p2] of tris) {
+      const d01 = (p1[0] - p0[0]) ** 2 + (p1[1] - p0[1]) ** 2;
+      const d12 = (p2[0] - p1[0]) ** 2 + (p2[1] - p1[1]) ** 2;
+      const d20 = (p0[0] - p2[0]) ** 2 + (p0[1] - p2[1]) ** 2;
+      const maxD = Math.max(d01, d12, d20);
+      if (maxD <= maxEdgeSq) {
+        next.push([p0, p1, p2]);
+      } else {
+        splitAny = true;
+        if (d01 >= d12 && d01 >= d20) {
+          const m = [(p0[0] + p1[0]) * 0.5, (p0[1] + p1[1]) * 0.5];
+          next.push([p0, m, p2], [m, p1, p2]);
+        } else if (d12 >= d01 && d12 >= d20) {
+          const m = [(p1[0] + p2[0]) * 0.5, (p1[1] + p2[1]) * 0.5];
+          next.push([p1, m, p0], [m, p2, p0]);
+        } else {
+          const m = [(p2[0] + p0[0]) * 0.5, (p2[1] + p0[1]) * 0.5];
+          next.push([p2, m, p1], [m, p0, p1]);
+        }
+      }
+    }
+    tris = next;
+    if (!splitAny) break;
+  }
+
+  // Collect all outer + courtyard eave boundary edges
+  const edges = [];
+  for (const r of [points, ...holeRings]) {
+    for (let i = 0; i < r.length; i++) {
+      const a = r[i];
+      const b = r[(i + 1) % r.length];
+      edges.push([a[0], a[1], b[0], b[1]]);
+    }
+  }
+
+  const distToEaves = (x, z) => {
+    let bestSq = Infinity;
+    for (let i = 0; i < edges.length; i++) {
+      const [ax, az, bx, bz] = edges[i];
+      const dx = bx - ax;
+      const dz = bz - az;
+      const lenSq = dx * dx + dz * dz;
+      let t = lenSq > 1e-6 ? ((x - ax) * dx + (z - az) * dz) / lenSq : 0;
+      if (t < 0) t = 0;
+      else if (t > 1) t = 1;
+      const px = ax + dx * t;
+      const pz = az + dz * t;
+      const dSq = (x - px) ** 2 + (z - pz) ** 2;
+      if (dSq < bestSq) bestSq = dSq;
+    }
+    return Math.sqrt(bestSq);
+  };
+
+  const positions = [];
+  const uvs = [];
+  for (const [p0, p1, p2] of tris) {
+    for (const [x, z] of [p0, p1, p2]) {
+      const d = distToEaves(x, z);
+      const y = baseHeight + Math.min(maxRise, d * slope);
+      positions.push(x, y, z);
+      uvs.push(x * 0.14, z * 0.14);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
  * Splits a building's walls into camera-facing photo walls (projected linearly
  * across the camera's view axis) and non-facing procedural side/back walls.
  */
@@ -1100,8 +1210,13 @@ export function buildBuildings(data, facadeManifest = {}, getHeight = () => 0) {
       type === 'apartments' ||
       area > 650;
 
+    const isVenvi = String(b.id) === '8447706-258179672';
+
     let wallHeight = b.height;
-    if (!b.hasExplicitHeight && !isGarage) {
+    if (isVenvi) {
+      // Venvi Stonehaven is a 2-story retirement residence with a pitched shingle roof
+      wallHeight = 6.8;
+    } else if (!b.hasExplicitHeight && !isGarage) {
       if (type === 'retail' || type === 'commercial') {
         // Suburban strip-mall / plaza buildings are typically single-story (~4.6–5.3m)
         wallHeight = 4.6 + r * 0.7;
@@ -1132,8 +1247,6 @@ export function buildBuildings(data, facadeManifest = {}, getHeight = () => 0) {
     const baseY = minGroundY - 1.8;
     const topY = groundY + wallHeight;
 
-    const isVenvi = String(b.id) === '8447706-258179672';
-
     const frontMat = isVenvi
       ? venviMat
       : isGarage
@@ -1157,7 +1270,7 @@ export function buildBuildings(data, facadeManifest = {}, getHeight = () => 0) {
       if (normHole) holeRings.push(normHole.slice().reverse());
     }
 
-    const wallTileH = isVenvi ? 11.2 : isCommercial ? 8.6 : 7.2;
+    const wallTileH = isVenvi ? 6.8 : isCommercial ? 8.6 : 7.2;
 
     const customFacade = facadeManifest[String(b.id)];
     const plazaSpec = PLAZA_STOREFRONTS[String(b.id)];
@@ -1282,7 +1395,11 @@ export function buildBuildings(data, facadeManifest = {}, getHeight = () => 0) {
       ring.length <= 28 &&
       pointInPolygon(cx, cz, ring);
 
-    if (wantPitchedRoof) {
+    if (isVenvi) {
+      // Peaked/hipped warm taupe-brown shingle roof around Venvi's courtyard footprint
+      const venviRoofGeo = buildCourtyardPitchedRoofGeometry(ring, topY, holeRings, 4.0, 0.44);
+      pushGeo(roofMaterials[1] || roofMaterials[0], venviRoofGeo);
+    } else if (wantPitchedRoof) {
       const roofH = isGarage ? 1.1 : Math.min(3.4, Math.max(1.8, Math.sqrt(area) * 0.22));
       const roofGeo = buildPitchedRoofGeometry(ring, topY, roofH);
       const roofMat = roofMaterials[Math.floor(hashId(b.id + 'r') * roofMaterials.length)];

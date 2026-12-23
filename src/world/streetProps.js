@@ -180,11 +180,17 @@ export function buildStreetProps(data, drivewayCarSpots = [], getHeight = () => 
     }
   }
 
-  // Build InstancedMeshes for streetlights (3 draw calls total)
+  // Build InstancedMeshes for streetlights (Ottawa cement-grey poles + upswept 30° arms)
   const poleMat = new THREE.MeshStandardMaterial({
-    color: 0x5c646d,
-    roughness: 0.5,
-    metalness: 0.65,
+    color: 0xb5b7b4,
+    roughness: 0.9,
+    metalness: 0.05,
+  });
+
+  const armMat = new THREE.MeshStandardMaterial({
+    color: 0xaab0b7,
+    roughness: 0.42,
+    metalness: 0.72,
   });
 
   const bulbMat = new THREE.MeshStandardMaterial({
@@ -206,20 +212,29 @@ export function buildStreetProps(data, drivewayCarSpots = [], getHeight = () => 
   });
 
   if (lampPlacements.length > 0) {
-    const poleGeo = new THREE.CylinderGeometry(0.11, 0.16, 7.6, 6);
+    // Tapered cement-grey concrete pole
+    const poleGeo = new THREE.CylinderGeometry(0.11, 0.19, 7.6, 8);
     poleGeo.translate(0, 3.8, 0);
 
-    const armGeo = new THREE.BoxGeometry(0.14, 0.14, 2.0);
-    armGeo.translate(0, 7.45, 0.9);
+    // Tubular aluminum arm tilting up ~30° from the pole and flattening just before the luminaire
+    const armCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 7.05, 0.06),
+      new THREE.Vector3(0, 7.48, 0.8),
+      new THREE.Vector3(0, 7.92, 1.56),
+      new THREE.Vector3(0, 8.0, 1.92),
+      new THREE.Vector3(0, 8.0, 2.24),
+    ]);
+    const armGeo = new THREE.TubeGeometry(armCurve, 12, 0.055, 6, false);
 
-    const bulbGeo = new THREE.BoxGeometry(0.45, 0.16, 0.72);
-    bulbGeo.translate(0, 7.34, 1.75);
+    // Cobra-head luminaire mounted flat at the end of the arm
+    const bulbGeo = new THREE.BoxGeometry(0.42, 0.16, 0.74);
+    bulbGeo.translate(0, 7.93, 2.28);
 
     const poolGeo = new THREE.PlaneGeometry(13, 13);
     poolGeo.rotateX(-Math.PI / 2);
 
     const poles = new THREE.InstancedMesh(poleGeo, poleMat, lampPlacements.length);
-    const arms = new THREE.InstancedMesh(armGeo, poleMat, lampPlacements.length);
+    const arms = new THREE.InstancedMesh(armGeo, armMat, lampPlacements.length);
     const bulbs = new THREE.InstancedMesh(bulbGeo, bulbMat, lampPlacements.length);
     const pools = new THREE.InstancedMesh(poolGeo, poolMat, lampPlacements.length);
 
