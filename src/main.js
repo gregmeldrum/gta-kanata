@@ -225,11 +225,12 @@ function setCameraMode(mode) {
       target: new THREE.Vector3(0, ty + 6, 0),
     };
   } else if (mode === 'street') {
-    const cy = getGroundHeight(75, 120);
-    const ty = getGroundHeight(-40, -20);
+    // Ground-level view on Stonehaven Dr looking west toward Bridlewood Plaza & Steeple Chase Dr
+    const cy = getGroundHeight(-85, -210);
+    const ty = getGroundHeight(-225, -210);
     cameraTransition = {
-      pos: new THREE.Vector3(75, cy + 16, 120),
-      target: new THREE.Vector3(-40, ty + 8, -20),
+      pos: new THREE.Vector3(-85, cy + 3.2, -210),
+      target: new THREE.Vector3(-225, ty + 3.5, -210),
     };
   } else if (mode === 'plaza') {
     const cy = getGroundHeight(-196, -222);
@@ -290,37 +291,137 @@ if (labelsBtn) {
   });
 }
 
-// Keyboard WASD / Arrow panning
+// Keyboard WASD / Arrow movement: A/D (←/→) turns in place; Shift + A/D (←/→) strafes left/right
 const keys = new Set();
 window.addEventListener('keydown', (e) => keys.add(e.code));
 window.addEventListener('keyup', (e) => keys.delete(e.code));
+window.addEventListener('blur', () => keys.clear());
+
+// Mobile virtual thumbstick (bottom-left): up/down moves forward/back, left/right turns in place
+let joyX = 0;
+let joyY = 0;
+let joyPointerId = null;
+const joystickEl = document.getElementById('touch-joystick');
+const joystickKnob = document.getElementById('touch-joystick-knob');
+const JOY_MAX_R = 36;
+const JOY_DEADZONE = 0.12;
+
+window.addEventListener(
+  'touchstart',
+  () => document.body.classList.add('has-touch'),
+  { once: true, passive: true }
+);
+
+if (joystickEl && joystickKnob) {
+  const updateJoystick = (clientX, clientY) => {
+    const rect = joystickEl.getBoundingClientRect();
+    const cx = rect.left + rect.width * 0.5;
+    const cy = rect.top + rect.height * 0.5;
+    let dx = clientX - cx;
+    let dy = clientY - cy;
+    const dist = Math.hypot(dx, dy);
+    if (dist > JOY_MAX_R) {
+      dx = (dx / dist) * JOY_MAX_R;
+      dy = (dy / dist) * JOY_MAX_R;
+    }
+    joystickKnob.style.transform = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px)`;
+    const nx = dx / JOY_MAX_R;
+    const ny = dy / JOY_MAX_R;
+    joyX = Math.abs(nx) < JOY_DEADZONE ? 0 : nx;
+    joyY = Math.abs(ny) < JOY_DEADZONE ? 0 : ny;
+  };
+
+  const resetJoystick = () => {
+    joyPointerId = null;
+    joyX = 0;
+    joyY = 0;
+    joystickEl.classList.remove('active');
+    joystickKnob.style.transform = 'translate(0px, 0px)';
+  };
+
+  joystickEl.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    joyPointerId = e.pointerId;
+    joystickEl.setPointerCapture(e.pointerId);
+    joystickEl.classList.add('active');
+    if (activeCameraMode === 'chase') {
+      activeCameraMode = 'overview';
+      document.querySelectorAll('[data-cam]').forEach((b) => {
+        b.classList.toggle('active', b.dataset.cam === 'overview');
+      });
+    }
+    updateJoystick(e.clientX, e.clientY);
+  });
+
+  joystickEl.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== joyPointerId) return;
+    e.preventDefault();
+    e.stopPropagation();
+    updateJoystick(e.clientX, e.clientY);
+  });
+
+  joystickEl.addEventListener('pointerup', (e) => {
+    if (e.pointerId !== joyPointerId) return;
+    resetJoystick();
+  });
+
+  joystickEl.addEventListener('pointercancel', (e) => {
+    if (e.pointerId !== joyPointerId) return;
+    resetJoystick();
+  });
+}
 
 const forwardVec = new THREE.Vector3();
 const rightVec = new THREE.Vector3();
 const upVec = new THREE.Vector3(0, 1, 0);
+const lookOffset = new THREE.Vector3();
+const panDelta = new THREE.Vector3();
 
 function updateKeyboardPan(dt) {
-  if (!keys.size) return;
-  let moveF = 0;
+  let moveF = -joyY;
   let moveR = 0;
-  if (keys.has('KeyW') || keys.has('ArrowUp')) moveF += 1;
-  if (keys.has('KeyS') || keys.has('ArrowDown')) moveF -= 1;
-  if (keys.has('KeyD') || keys.has('ArrowRight')) moveR += 1;
-  if (keys.has('KeyA') || keys.has('ArrowLeft')) moveR -= 1;
-  if (moveF === 0 && moveR === 0) return;
+  let turnR = joyX;
+
+  const shiftHeld = keys.has('ShiftLeft') || keys.has('ShiftRight');
+  if (keys.size) {
+    if (keys.has('KeyW') || keys.has('ArrowUp')) moveF += 1;
+    if (keys.has('KeyS') || keys.has('ArrowDown')) moveF -= 1;
+    let keyLR = 0;
+    if (keys.has('KeyD') || keys.has('ArrowRight')) keyLR += 1;
+    if (keys.has('KeyA') || keys.has('ArrowLeft')) keyLR -= 1;
+    if (keyLR !== 0) {
+      if (shiftHeld) moveR += keyLR;
+      else turnR += keyLR;
+    }
+  }
+
+  if (moveF === 0 && moveR === 0 && turnR === 0) return;
 
   cameraTransition = null;
-  const speed = (keys.has('ShiftLeft') || keys.has('ShiftRight') ? 210 : 95) * dt;
-  camera.getWorldDirection(forwardVec);
-  forwardVec.y = 0;
-  forwardVec.normalize();
-  rightVec.crossVectors(forwardVec, upVec).normalize();
 
-  const delta = new THREE.Vector3()
-    .addScaledVector(forwardVec, moveF * speed)
-    .addScaledVector(rightVec, moveR * speed);
-  camera.position.add(delta);
-  controls.target.add(delta);
+  // Rotate look direction in-place from the viewer's perspective
+  if (turnR !== 0) {
+    const yaw = -turnR * 1.45 * dt;
+    lookOffset.subVectors(controls.target, camera.position);
+    lookOffset.applyAxisAngle(upVec, yaw);
+    controls.target.copy(camera.position).add(lookOffset);
+  }
+
+  if (moveF !== 0 || moveR !== 0) {
+    const speed = (shiftHeld ? 160 : 95) * dt;
+    camera.getWorldDirection(forwardVec);
+    forwardVec.y = 0;
+    if (forwardVec.lengthSq() > 1e-6) forwardVec.normalize();
+    rightVec.crossVectors(forwardVec, upVec).normalize();
+
+    panDelta
+      .set(0, 0, 0)
+      .addScaledVector(forwardVec, moveF * speed)
+      .addScaledVector(rightVec, moveR * speed);
+    camera.position.add(panDelta);
+    controls.target.add(panDelta);
+  }
 }
 
 window.addEventListener('resize', () => {

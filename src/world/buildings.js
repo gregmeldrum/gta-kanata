@@ -3,6 +3,9 @@ import {
   createCommercialFacadeTexture,
   createFacadeTexture,
   createRoofTexture,
+  createSchoolFacadeTexture,
+  createStorefrontTexture,
+  createVenviFacadeTexture,
 } from './textures.js';
 import { mergeAndDispose } from './mergeHelper.js';
 
@@ -396,7 +399,17 @@ function buildPitchedRoofGeometry(points, baseHeight, roofHeight) {
  * Splits a building's walls into camera-facing photo walls (projected linearly
  * across the camera's view axis) and non-facing procedural side/back walls.
  */
-function buildPhotoSplitWallsGeometry(points, baseY, topY, groundY, cameraLocal, crop, tileH = 8.4) {
+function buildPhotoSplitWallsGeometry(
+  points,
+  baseY,
+  topY,
+  groundY,
+  cameraLocal,
+  crop,
+  tileH = 8.4,
+  minFacing = 0.2,
+  singleBestWall = false
+) {
   const [camX, camZ] = cameraLocal;
   const { cx, cz } = polygonCentroidAndArea(points);
   const viewDx = cx - camX;
@@ -412,6 +425,10 @@ function buildPhotoSplitWallsGeometry(points, baseY, topY, groundY, cameraLocal,
   let maxProj = -Infinity;
 
   const n = points.length;
+  const allSegs = [];
+  let bestIdx = -1;
+  let bestFacing = -Infinity;
+
   for (let i = 0; i < n; i++) {
     const [x0, z0] = points[i];
     const [x1, z1] = points[(i + 1) % n];
@@ -428,16 +445,54 @@ function buildPhotoSplitWallsGeometry(points, baseY, topY, groundY, cameraLocal,
     const toCamLen = Math.hypot(toCamX, toCamZ) || 1;
     const facing = (nx * toCamX + nz * toCamZ) / toCamLen;
 
-    if (facing > 0.2) {
-      const p0 = (x0 - cx) * rightX + (z0 - cz) * rightZ;
-      const p1 = (x1 - cx) * rightX + (z1 - cz) * rightZ;
+    const idx = allSegs.length;
+    const distToCam = Math.hypot(camX - mx, camZ - mz);
+    allSegs.push({ x0, z0, x1, z1, segLen, facing, distToCam });
+  }
+
+  if (singleBestWall && allSegs.length) {
+    // Pick the street-facing wall CLOSEST to the road that has enough room (>= 7.5m, else >= 4m)
+    const pickClosest = (minLen) => {
+      let chosen = -1;
+      let bestScore = Infinity;
+      for (let i = 0; i < allSegs.length; i++) {
+        const s = allSegs[i];
+        if (s.facing <= 0.45 || s.segLen < minLen) continue;
+        // Closer to the road wins; slight alignment bonus keeps faces pointed straight at the road
+        const score = s.distToCam - s.facing * 6;
+        if (score < bestScore) {
+          bestScore = score;
+          chosen = i;
+        }
+      }
+      return chosen;
+    };
+    bestIdx = pickClosest(7.5);
+    if (bestIdx === -1) bestIdx = pickClosest(4.0);
+    if (bestIdx === -1) {
+      let maxF = -Infinity;
+      for (let i = 0; i < allSegs.length; i++) {
+        if (allSegs[i].facing > maxF) {
+          maxF = allSegs[i].facing;
+          bestIdx = i;
+        }
+      }
+    }
+  }
+
+  for (let idx = 0; idx < allSegs.length; idx++) {
+    const s = allSegs[idx];
+    const isPhoto = singleBestWall ? idx === bestIdx && s.facing > 0 : s.facing > minFacing;
+    if (isPhoto) {
+      const p0 = (s.x0 - cx) * rightX + (s.z0 - cz) * rightZ;
+      const p1 = (s.x1 - cx) * rightX + (s.z1 - cz) * rightZ;
       if (p0 < minProj) minProj = p0;
       if (p0 > maxProj) maxProj = p0;
       if (p1 < minProj) minProj = p1;
       if (p1 > maxProj) maxProj = p1;
-      photoSegs.push({ x0, z0, x1, z1, p0, p1 });
+      photoSegs.push({ x0: s.x0, z0: s.z0, x1: s.x1, z1: s.z1, p0, p1 });
     } else {
-      otherSegs.push({ x0, z0, x1, z1, segLen });
+      otherSegs.push({ x0: s.x0, z0: s.z0, x1: s.x1, z1: s.z1, segLen: s.segLen });
     }
   }
 
@@ -499,6 +554,395 @@ function buildPhotoSplitWallsGeometry(points, baseY, topY, groundY, cameraLocal,
     otherGeo: makeGeo(otherPos, otherUV),
   };
 }
+
+/**
+ * Maps a storefront texture independently onto each cardinal side of a
+ * standalone building (North, East, South, West) EXCEPT the excluded side
+ * (e.g., Circle K: storefront on 3 sides, leaving the West Steeple Chase Dr side generic).
+ */
+function buildMultiSideStorefrontGeometry(points, baseY, topY, groundY, excludeDir, tileH = 8.4) {
+  const n = points.length;
+  const [exX, exZ] = excludeDir;
+  const sideGroups = {
+    N: [], // normal ~ (0, -1), left->right is East (+X) -> West (-X)
+    S: [], // normal ~ (0, +1), left->right is West (-X) -> East (+X)
+    E: [], // normal ~ (+1, 0), left->right is South (+Z) -> North (-Z)
+    W: [], // normal ~ (-1, 0), left->right is North (-Z) -> South (+Z)
+  };
+  const otherSegs = [];
+
+  for (let i = 0; i < n; i++) {
+    const [x0, z0] = points[i];
+    const [x1, z1] = points[(i + 1) % n];
+    const segLen = Math.hypot(x1 - x0, z1 - z0);
+    if (segLen < 0.01) continue;
+
+    // Outward normal for normalized positive-XZ footprint is (dz, -dx)
+    const nx = (z1 - z0) / segLen;
+    const nz = -(x1 - x0) / segLen;
+
+    // Skip the excluded side (e.g., West wall facing Steeple Chase Dr)
+    if (nx * exX + nz * exZ > 0.55) {
+      otherSegs.push({ x0, z0, x1, z1, segLen });
+      continue;
+    }
+
+    if (Math.abs(nx) >= Math.abs(nz)) {
+      if (nx > 0) sideGroups.E.push({ x0, z0, x1, z1, p0: -z0, p1: -z1 });
+      else sideGroups.W.push({ x0, z0, x1, z1, p0: z0, p1: z1 });
+    } else {
+      if (nz > 0) sideGroups.S.push({ x0, z0, x1, z1, p0: x0, p1: x1 });
+      else sideGroups.N.push({ x0, z0, x1, z1, p0: -x0, p1: -x1 });
+    }
+  }
+
+  const photoPos = [];
+  const photoUV = [];
+  for (const key of Object.keys(sideGroups)) {
+    const segs = sideGroups[key];
+    if (!segs.length) continue;
+    let minP = Infinity;
+    let maxP = -Infinity;
+    for (const s of segs) {
+      if (s.p0 < minP) minP = s.p0;
+      if (s.p0 > maxP) maxP = s.p0;
+      if (s.p1 < minP) minP = s.p1;
+      if (s.p1 > maxP) maxP = s.p1;
+    }
+    const span = Math.max(1, maxP - minP);
+    for (const s of segs) {
+      const u0 = (s.p0 - minP) / span;
+      const u1 = (s.p1 - minP) / span;
+      photoPos.push(
+        s.x0, baseY, s.z0,
+        s.x0, topY, s.z0,
+        s.x1, topY, s.z1,
+
+        s.x0, baseY, s.z0,
+        s.x1, topY, s.z1,
+        s.x1, baseY, s.z1
+      );
+      photoUV.push(u0, 0, u0, 1, u1, 1, u0, 0, u1, 1, u1, 0);
+    }
+  }
+
+  const otherPos = [];
+  const otherUV = [];
+  let runDist = 0;
+  const vBot = (baseY - groundY) / tileH;
+  const vTop = (topY - groundY) / tileH;
+  for (const s of otherSegs) {
+    const u0 = runDist / 12.0;
+    const u1 = (runDist + s.segLen) / 12.0;
+    runDist += s.segLen;
+    otherPos.push(
+      s.x0, baseY, s.z0,
+      s.x0, topY, s.z0,
+      s.x1, topY, s.z1,
+
+      s.x0, baseY, s.z0,
+      s.x1, topY, s.z1,
+      s.x1, baseY, s.z1
+    );
+    otherUV.push(u0, vBot, u0, vTop, u1, vTop, u0, vBot, u1, vTop, u1, vBot);
+  }
+
+  const makeGeo = (pos, uv) => {
+    if (!pos.length) return null;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    g.computeVertexNormals();
+    return g;
+  };
+
+  return {
+    photoGeo: makeGeo(photoPos, photoUV),
+    otherGeo: makeGeo(otherPos, otherUV),
+  };
+}
+
+/**
+ * Picks the single closest road/lot-facing wide wall for each target point in
+ * `facingList` (e.g., Eva James: both its Stonehaven Dr face and parking-lot face),
+ * mapping UVs [0..1] cleanly left-to-right on each selected wall.
+ */
+function buildMultiTargetStorefrontGeometry(points, baseY, topY, groundY, facingList, tileH = 8.4) {
+  const n = points.length;
+  const segs = [];
+  for (let i = 0; i < n; i++) {
+    const [x0, z0] = points[i];
+    const [x1, z1] = points[(i + 1) % n];
+    const segLen = Math.hypot(x1 - x0, z1 - z0);
+    if (segLen < 0.01) continue;
+    const nx = (z1 - z0) / segLen;
+    const nz = -(x1 - x0) / segLen;
+    segs.push({ x0, z0, x1, z1, segLen, nx, nz, mx: (x0 + x1) * 0.5, mz: (z0 + z1) * 0.5 });
+  }
+
+  const chosenSet = new Set();
+  for (const [camX, camZ] of facingList) {
+    const pick = (minLen) => {
+      let best = -1;
+      let bestScore = Infinity;
+      for (let i = 0; i < segs.length; i++) {
+        if (chosenSet.has(i)) continue;
+        const s = segs[i];
+        if (s.segLen < minLen) continue;
+        const toCamX = camX - s.mx;
+        const toCamZ = camZ - s.mz;
+        const dist = Math.hypot(toCamX, toCamZ) || 1;
+        const facing = (s.nx * toCamX + s.nz * toCamZ) / dist;
+        if (facing <= 0.45) continue;
+        const score = dist - facing * 6;
+        if (score < bestScore) {
+          bestScore = score;
+          best = i;
+        }
+      }
+      return best;
+    };
+    let idx = pick(7.5);
+    if (idx === -1) idx = pick(4.0);
+    if (idx !== -1) chosenSet.add(idx);
+  }
+
+  const photoPos = [];
+  const photoUV = [];
+  const otherPos = [];
+  const otherUV = [];
+  let runDist = 0;
+  const vBot = (baseY - groundY) / tileH;
+  const vTop = (topY - groundY) / tileH;
+
+  for (let i = 0; i < segs.length; i++) {
+    const s = segs[i];
+    if (chosenSet.has(i)) {
+      // Viewer looking at outward normal (nx, nz): view=(-nx,-nz), right=view×up=(nz,-nx)=(-(x1-x0),-(z1-z0))/segLen
+      // -> p0 is RIGHT (u=1), p1 is LEFT (u=0)
+      photoPos.push(
+        s.x0, baseY, s.z0,
+        s.x0, topY, s.z0,
+        s.x1, topY, s.z1,
+
+        s.x0, baseY, s.z0,
+        s.x1, topY, s.z1,
+        s.x1, baseY, s.z1
+      );
+      photoUV.push(1, 0, 1, 1, 0, 1, 1, 0, 0, 1, 0, 0);
+    } else {
+      const u0 = runDist / 12.0;
+      const u1 = (runDist + s.segLen) / 12.0;
+      runDist += s.segLen;
+      otherPos.push(
+        s.x0, baseY, s.z0,
+        s.x0, topY, s.z0,
+        s.x1, topY, s.z1,
+
+        s.x0, baseY, s.z0,
+        s.x1, topY, s.z1,
+        s.x1, baseY, s.z1
+      );
+      otherUV.push(u0, vBot, u0, vTop, u1, vTop, u0, vBot, u1, vTop, u1, vBot);
+    }
+  }
+
+  const makeGeo = (pos, uv) => {
+    if (!pos.length) return null;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    g.computeVertexNormals();
+    return g;
+  };
+
+  return {
+    photoGeo: makeGeo(photoPos, photoUV),
+    otherGeo: makeGeo(otherPos, otherUV),
+  };
+}
+
+// Bridlewood Plaza storefronts facing the main parking lot center (-256, -298)
+const PLAZA_PARKING_CENTER = [-256, -298];
+const PLAZA_STOREFRONTS = {
+  '664536849': {
+    title: 'SPICE WORLD',
+    subtitle: 'SUPERMARKET',
+    signBg: '#1b4332',
+    signFg: '#fef3c7',
+    accent: '#f59e0b',
+    facing: PLAZA_PARKING_CENTER,
+  },
+  '664536850': {
+    title: 'MATHNASIUM',
+    subtitle: 'THE MATH LEARNING CENTER',
+    signBg: '#18181b',
+    signFg: '#ffffff',
+    accent: '#dc2626',
+    facing: PLAZA_PARKING_CENTER,
+  },
+  '664536851': {
+    title: 'the co-operators',
+    subtitle: 'INSURANCE • INVESTMENTS',
+    signBg: '#0c4a6e',
+    signFg: '#ffffff',
+    accent: '#38bdf8',
+    facing: PLAZA_PARKING_CENTER,
+  },
+  '664536852': {
+    title: 'DRAGON FORTUNE',
+    subtitle: 'CHINESE CUISINE',
+    signBg: '#7f1d1d',
+    signFg: '#fde68a',
+    accent: '#f59e0b',
+    facing: PLAZA_PARKING_CENTER,
+  },
+  '664536853': {
+    title: 'BRIDLEWOOD DENTAL',
+    subtitle: 'FAMILY DENTISTRY',
+    signBg: '#115e59',
+    signFg: '#ffffff',
+    accent: '#5eead4',
+    facing: PLAZA_PARKING_CENTER,
+  },
+  '664536854': {
+    title: 'POPULATION',
+    subtitle: 'HAIR SALON',
+    signBg: '#27272a',
+    signFg: '#f5f5f4',
+    accent: '#d6a972',
+    facing: PLAZA_PARKING_CENTER,
+  },
+  '234032096': {
+    title: 'GABRIEL PIZZA',
+    subtitle: 'FRESH • HOT • OTTAWA',
+    signBg: '#b91c1c',
+    signFg: '#ffffff',
+    accent: '#16a34a',
+    facing: PLAZA_PARKING_CENTER,
+  },
+  '664536857': {
+    title: 'THE WORKS',
+    subtitle: 'CRAFT BURGERS & BEER',
+    signBg: '#18181b',
+    signFg: '#facc15',
+    accent: '#dc2626',
+    facing: PLAZA_PARKING_CENTER,
+  },
+  '664536858': {
+    title: 'ILLUSION NAIL & SPA',
+    subtitle: 'MANICURE • PEDICURE • SPA',
+    signBg: '#4a1d47',
+    signFg: '#fdf2f8',
+    accent: '#f472b6',
+    facing: PLAZA_PARKING_CENTER,
+  },
+  '664536859': {
+    title: 'TINY HOPPERS',
+    subtitle: 'EARLY LEARNING CENTRE',
+    signBg: '#15803d',
+    signFg: '#fef08a',
+    accent: '#facc15',
+    facing: PLAZA_PARKING_CENTER,
+  },
+  '664536855': {
+    title: 'PHARMACHOICE',
+    subtitle: 'PHARMACY & WELLNESS',
+    signBg: '#1e3a8a',
+    signFg: '#ffffff',
+    accent: '#22c55e',
+    facing: PLAZA_PARKING_CENTER,
+  },
+  '664536856': {
+    title: 'BRIDLEWOOD MEDICAL',
+    subtitle: 'WALK-IN & FAMILY CLINIC',
+    signBg: '#1e293b',
+    signFg: '#e0f2fe',
+    accent: '#38bdf8',
+    facing: PLAZA_PARKING_CENTER,
+  },
+  '234032097': {
+    title: "CHUCK'S ROADHOUSE",
+    subtitle: 'BAR & GRILL',
+    signBg: '#7f1d1d',
+    signFg: '#fef3c7',
+    accent: '#f59e0b',
+    facingList: [
+      [-265, -260], // West wall facing the main plaza parking lot
+      [-216, -210], // South wall facing Stonehaven Dr
+    ],
+  },
+  '258179900': {
+    title: 'CIRCLE K',
+    subtitle: 'CONVENIENCE • COFFEE • FUEL',
+    signBg: '#c81e1e',
+    signFg: '#ffffff',
+    accent: '#f97316',
+    excludeDir: [-1, 0], // Leave the West wall facing Steeple Chase Dr generic; apply to North, East & South
+  },
+  // Bridlewood Schools — lighter brownish-red brick, sign on the road-facing facade closest to the main road
+  '68661933': {
+    school: true,
+    title: 'BRIDLEWOOD COMMUNITY',
+    subtitle: 'ELEMENTARY SCHOOL',
+    brickColor: '#ba7e6a',
+    signBg: '#1e3a5f',
+    accent: '#f59e0b',
+    facing: [-486, 509], // Bluegrass Drive
+  },
+  '68661982': {
+    school: true,
+    title: 'ST. JAMES CATHOLIC',
+    subtitle: 'ELEMENTARY SCHOOL',
+    brickColor: '#b87a65',
+    signBg: '#1e3a8a',
+    accent: '#fbbf24',
+    facing: [-457, -195], // Stonehaven Drive
+  },
+  '171416586': {
+    school: true,
+    title: 'ST. ANNE SCHOOL',
+    subtitle: 'CATHOLIC ELEMENTARY',
+    brickColor: '#be836e',
+    signBg: '#14532d',
+    accent: '#facc15',
+    facing: [760, 830], // Stonehaven Drive
+  },
+  '234031770': {
+    school: true,
+    title: 'ÉLISABETH-BRUYÈRE',
+    subtitle: 'ÉCOLE ÉLÉMENTAIRE CATHOLIQUE',
+    brickColor: '#b77b67',
+    signBg: '#312e81',
+    accent: '#38bdf8',
+    facing: [536, 214], // Stonehaven Drive
+  },
+  '464605114': {
+    school: true,
+    title: 'ROCH CARRIER',
+    subtitle: 'ELEMENTARY SCHOOL',
+    brickColor: '#bc816c',
+    signBg: '#7c2d12',
+    accent: '#f59e0b',
+    facing: [670, 559], // Stonehaven Drive
+  },
+  // Eva James Memorial Community Centre — light grey brick 1st level, light blue 2nd level
+  // Signed on both its Stonehaven Dr face AND the East face closest to its parking lot
+  '258180191': {
+    school: true,
+    community: true,
+    title: 'EVA JAMES',
+    subtitle: 'MEMORIAL COMMUNITY CENTRE',
+    brickColor: '#b9bcc0',
+    upperColor: '#9ab9d1',
+    signBg: '#1e3a5f',
+    accent: '#38bdf8',
+    facingList: [
+      [-272, -195], // Stonehaven Drive
+      [-198, -148], // Eva James parking lot (East)
+    ],
+  },
+};
 
 export function buildBuildings(data, facadeManifest = {}, getHeight = () => 0) {
   const group = new THREE.Group();
@@ -569,6 +1013,29 @@ export function buildBuildings(data, facadeManifest = {}, getHeight = () => 0) {
     metalness: 0.25,
   });
 
+  // Cohesive lighter brownish-red brick for the non-signed side/back walls of Bridlewood schools
+  const schoolSideMat = makeFacadeMat(
+    { baseColor: '#ba7e6a', trimColor: '#dfd9cf', siding: false },
+    919
+  );
+
+  // Eva James Community Centre: light grey brick on 1st level, light blue on 2nd level
+  const evaJamesSideMat = makeFacadeMat(
+    { baseColor: '#b9bcc0', upperColor: '#9ab9d1', trimColor: '#eef2f6', brickAndSiding: true },
+    955
+  );
+
+  // Venvi Stonehaven Retirement Living: light beige stone, dense white-framed windows & white-barred balconies
+  const venviTex = createVenviFacadeTexture();
+  const venviMat = new THREE.MeshStandardMaterial({
+    map: venviTex.map,
+    emissiveMap: venviTex.emissiveMap,
+    emissive: new THREE.Color(0xffcf7d),
+    emissiveIntensity: 0.14,
+    roughness: 0.78,
+    metalness: 0.04,
+  });
+
   const roofMaterials = roofPalettes.map((col, i) => {
     const map = createRoofTexture(col, 500 + i * 29);
     return new THREE.MeshStandardMaterial({
@@ -604,9 +1071,10 @@ export function buildBuildings(data, facadeManifest = {}, getHeight = () => 0) {
     list.push(geo);
   };
 
-  // Single-draw-call Christmas light bulb buffers (~1 in 12 houses, visible on Dusk + Snow)
+  // Single-draw-call Christmas light bulb buffers (~1 in 5 houses, visible on Dusk + Snow)
   const xmasPositions = [];
   const xmasColors = [];
+  const storefrontMaterials = [];
 
   let count = 0;
 
@@ -664,17 +1132,23 @@ export function buildBuildings(data, facadeManifest = {}, getHeight = () => 0) {
     const baseY = minGroundY - 1.8;
     const topY = groundY + wallHeight;
 
-    const frontMat = isGarage
-      ? garageWallMat
-      : isCommercial
-        ? commercialMat
-        : frontFacadeMaterials[Math.floor(r * frontFacadeMaterials.length) % frontFacadeMaterials.length];
+    const isVenvi = String(b.id) === '8447706-258179672';
 
-    const sideMat = isGarage
-      ? garageWallMat
-      : isCommercial
-        ? commercialMat
-        : sideFacadeMaterials[Math.floor(hashId(b.id + 's') * sideFacadeMaterials.length) % sideFacadeMaterials.length];
+    const frontMat = isVenvi
+      ? venviMat
+      : isGarage
+        ? garageWallMat
+        : isCommercial
+          ? commercialMat
+          : frontFacadeMaterials[Math.floor(r * frontFacadeMaterials.length) % frontFacadeMaterials.length];
+
+    const sideMat = isVenvi
+      ? venviMat
+      : isGarage
+        ? garageWallMat
+        : isCommercial
+          ? commercialMat
+          : sideFacadeMaterials[Math.floor(hashId(b.id + 's') * sideFacadeMaterials.length) % sideFacadeMaterials.length];
 
     // Normalize any courtyard hole rings (reversed winding so walls face inward into the courtyard!)
     const holeRings = [];
@@ -683,10 +1157,64 @@ export function buildBuildings(data, facadeManifest = {}, getHeight = () => 0) {
       if (normHole) holeRings.push(normHole.slice().reverse());
     }
 
-    const wallTileH = isCommercial ? 8.6 : 7.2;
+    const wallTileH = isVenvi ? 11.2 : isCommercial ? 8.6 : 7.2;
 
     const customFacade = facadeManifest[String(b.id)];
-    if (customFacade?.image && customFacade?.cameraLocal) {
+    const plazaSpec = PLAZA_STOREFRONTS[String(b.id)];
+    if (plazaSpec) {
+      const { map, emissiveMap } = plazaSpec.school
+        ? createSchoolFacadeTexture(plazaSpec)
+        : createStorefrontTexture(plazaSpec);
+      const sfMat = new THREE.MeshStandardMaterial({
+        map,
+        emissiveMap,
+        emissive: new THREE.Color(0xffe0a3),
+        emissiveIntensity: 0.18,
+        roughness: 0.65,
+        metalness: 0.12,
+      });
+      storefrontMaterials.push(sfMat);
+
+      const { photoGeo, otherGeo } = plazaSpec.excludeDir
+        ? buildMultiSideStorefrontGeometry(
+            ring,
+            baseY,
+            topY,
+            groundY,
+            plazaSpec.excludeDir,
+            wallTileH
+          )
+        : plazaSpec.facingList
+          ? buildMultiTargetStorefrontGeometry(
+              ring,
+              baseY,
+              topY,
+              groundY,
+              plazaSpec.facingList,
+              wallTileH
+            )
+          : buildPhotoSplitWallsGeometry(
+              ring,
+              baseY,
+              topY,
+              groundY,
+              plazaSpec.facing,
+              { uMin: 0, uMax: 1, vMin: 0, vMax: 1 },
+              wallTileH,
+              0.55,
+              true
+            );
+      if (photoGeo) {
+        const sfMesh = new THREE.Mesh(photoGeo, sfMat);
+        sfMesh.castShadow = true;
+        sfMesh.receiveShadow = true;
+        group.add(sfMesh);
+      }
+      if (otherGeo) {
+        const otherMat = plazaSpec.community ? evaJamesSideMat : plazaSpec.school ? schoolSideMat : sideMat;
+        pushGeo(otherMat, otherGeo);
+      }
+    } else if (customFacade?.image && customFacade?.cameraLocal) {
       const photoTex = texLoader.load(customFacade.image);
       photoTex.colorSpace = THREE.SRGBColorSpace;
       const photoMat = new THREE.MeshStandardMaterial({
@@ -814,7 +1342,15 @@ export function buildBuildings(data, facadeManifest = {}, getHeight = () => 0) {
   return {
     group,
     count,
-    windowMaterials: [...frontFacadeMaterials, ...sideFacadeMaterials, commercialMat],
+    windowMaterials: [
+      ...frontFacadeMaterials,
+      ...sideFacadeMaterials,
+      commercialMat,
+      schoolSideMat,
+      evaJamesSideMat,
+      venviMat,
+      ...storefrontMaterials,
+    ],
     setSnowMode,
     setChristmasLightsVisible,
   };

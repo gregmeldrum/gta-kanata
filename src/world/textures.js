@@ -733,3 +733,417 @@ export function createFrontDoorTexture() {
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
+
+/**
+ * Generates a crisp, GTA-stylized Bridlewood plaza storefront texture + Dusk
+ * emissive glow map (illuminated fascia sign + warm shop windows) for a named
+ * retail unit facing the main parking lot.
+ */
+export function createStorefrontTexture({
+  title,
+  subtitle = '',
+  signBg = '#1f2937',
+  signFg = '#ffffff',
+  accent = '#f59e0b',
+  brickColor = '#9b775a',
+}) {
+  const w = 512;
+  const h = 256;
+  const ac = makeCanvas(w, h);
+  const actx = ac.getContext('2d');
+  const ec = makeCanvas(w, h);
+  const ectx = ec.getContext('2d');
+
+  ectx.fillStyle = '#000000';
+  ectx.fillRect(0, 0, w, h);
+
+  // Warm Bridlewood plaza brick background & side piers
+  actx.fillStyle = brickColor;
+  actx.fillRect(0, 0, w, h);
+  actx.fillStyle = 'rgba(0,0,0,0.09)';
+  for (let y = 0; y < h; y += 8) {
+    actx.fillRect(0, y, w, 1);
+  }
+
+  // Dark bronze top parapet coping
+  actx.fillStyle = '#3b3834';
+  actx.fillRect(0, 0, w, 16);
+
+  // Illuminated fascia sign band (upper third)
+  const signX = 24;
+  const signY = 26;
+  const signW = w - 48;
+  const signH = 68;
+  actx.fillStyle = signBg;
+  actx.fillRect(signX, signY, signW, signH);
+
+  // Accent stripe along bottom of fascia sign
+  actx.fillStyle = accent;
+  actx.fillRect(signX, signY + signH - 6, signW, 6);
+  actx.strokeStyle = 'rgba(255,255,255,0.22)';
+  actx.lineWidth = 2;
+  actx.strokeRect(signX, signY, signW, signH);
+
+  // Sign typography (auto-fitted cleanly)
+  actx.fillStyle = signFg;
+  const fontSize = title.length > 18 ? 26 : title.length > 13 ? 32 : 38;
+  actx.font = `800 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+  actx.textAlign = 'center';
+  actx.textBaseline = 'middle';
+  const textY = subtitle ? signY + 28 : signY + signH / 2 - 2;
+  actx.fillText(title, w / 2, textY, signW - 24);
+
+  if (subtitle) {
+    actx.fillStyle = 'rgba(255,255,255,0.82)';
+    actx.font = '600 13px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+    actx.fillText(subtitle, w / 2, signY + 51, signW - 30);
+  }
+
+  // Dusk sign illumination
+  ectx.fillStyle = signFg;
+  ectx.font = `800 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+  ectx.textAlign = 'center';
+  ectx.textBaseline = 'middle';
+  ectx.fillText(title, w / 2, textY, signW - 24);
+  ectx.fillStyle = accent;
+  ectx.fillRect(signX, signY + signH - 6, signW, 6);
+
+  // Dark awning / overhang shadow below sign
+  actx.fillStyle = '#2d3138';
+  actx.fillRect(16, signY + signH + 6, w - 32, 12);
+
+  // Lower storefront glass bays + glass entry door
+  const glassTop = 118;
+  const glassBot = 232;
+  const glassH = glassBot - glassTop;
+
+  // Brick knee wall base
+  actx.fillStyle = '#7e634c';
+  actx.fillRect(0, glassBot, w, h - glassBot);
+
+  // 3 storefront bays (left display window, center display window, right glass entry door)
+  const bays = [
+    { x: 30, w: 156, door: false },
+    { x: 198, w: 156, door: false },
+    { x: 366, w: 116, door: true },
+  ];
+
+  for (const bay of bays) {
+    // Dark bronze aluminum frame
+    actx.fillStyle = '#2c3036';
+    actx.fillRect(bay.x - 4, glassTop - 4, bay.w + 8, glassH + (bay.door ? 22 : 8));
+
+    // Glass interior gradient
+    const g = actx.createLinearGradient(0, glassTop, 0, glassBot);
+    g.addColorStop(0, '#2a3d4f');
+    g.addColorStop(0.55, '#3b5166');
+    g.addColorStop(1, '#263340');
+    actx.fillStyle = g;
+    actx.fillRect(bay.x, glassTop, bay.w, bay.door ? glassH + 18 : glassH);
+
+    // Subtle diagonal glass highlight
+    actx.fillStyle = 'rgba(255, 244, 224, 0.14)';
+    actx.beginPath();
+    actx.moveTo(bay.x, glassTop);
+    actx.lineTo(bay.x + bay.w * 0.55, glassTop);
+    actx.lineTo(bay.x, glassTop + glassH * 0.7);
+    actx.closePath();
+    actx.fill();
+
+    // Mullion bar
+    actx.fillStyle = '#2c3036';
+    if (bay.door) {
+      actx.fillRect(bay.x, glassTop + 26, bay.w, 4);
+      // Push bar handle
+      actx.fillStyle = '#d4d4d8';
+      actx.fillRect(bay.x + 16, glassTop + 68, bay.w - 32, 4);
+    } else {
+      actx.fillRect(bay.x + bay.w / 2 - 2, glassTop, 4, glassH);
+      actx.fillRect(bay.x, glassTop + 26, bay.w, 3);
+    }
+
+    // Warm Dusk shop interior glow
+    ectx.fillStyle = '#ffd58c';
+    ectx.fillRect(bay.x + 4, glassTop + 30, bay.w - 8, (bay.door ? glassH + 12 : glassH) - 34);
+  }
+
+  const map = new THREE.CanvasTexture(ac);
+  map.colorSpace = THREE.SRGBColorSpace;
+  const emissiveMap = new THREE.CanvasTexture(ec);
+  emissiveMap.colorSpace = THREE.SRGBColorSpace;
+  return { map, emissiveMap };
+}
+
+/**
+ * Generates a 2-story Ottawa school front elevation texture + Dusk emissive map
+ * with institutional brick, bold school name signage on the upper frieze, two
+ * rows of classroom windows, and a glazed main entrance.
+ */
+export function createSchoolFacadeTexture({
+  title,
+  subtitle = 'ELEMENTARY SCHOOL',
+  brickColor = '#a66b54',
+  upperColor = null,
+  signBg = '#1e3a5f',
+  signFg = '#ffffff',
+  accent = '#f59e0b',
+}) {
+  const w = 512;
+  const h = 256;
+  const ac = makeCanvas(w, h);
+  const actx = ac.getContext('2d');
+  const ec = makeCanvas(w, h);
+  const ectx = ec.getContext('2d');
+
+  ectx.fillStyle = '#000000';
+  ectx.fillRect(0, 0, w, h);
+
+  // 2nd level upper wall (either matching brick or custom upperColor, e.g. light blue for Eva James)
+  actx.fillStyle = upperColor || brickColor;
+  actx.fillRect(0, 0, w, 152);
+  actx.fillStyle = 'rgba(0,0,0,0.06)';
+  for (let y = 0; y < 152; y += 7) {
+    actx.fillRect(0, y, w, 1);
+  }
+
+  // 1st level brick masonry
+  actx.fillStyle = brickColor;
+  actx.fillRect(0, 152, w, h - 152);
+  actx.fillStyle = 'rgba(0,0,0,0.09)';
+  for (let y = 152; y < h; y += 7) {
+    actx.fillRect(0, y, w, 1);
+  }
+
+  // Concrete roof parapet cap
+  actx.fillStyle = '#6c7075';
+  actx.fillRect(0, 0, w, 12);
+
+  // Bold school name sign board across the top architectural frieze
+  const signX = 28;
+  const signY = 18;
+  const signW = w - 56;
+  const signH = 54;
+  actx.fillStyle = signBg;
+  actx.fillRect(signX, signY, signW, signH);
+  actx.fillStyle = accent;
+  actx.fillRect(signX, signY + signH - 5, signW, 5);
+  actx.strokeStyle = 'rgba(255,255,255,0.28)';
+  actx.lineWidth = 2;
+  actx.strokeRect(signX, signY, signW, signH);
+
+  const fontSize = title.length > 22 ? 22 : title.length > 16 ? 26 : 30;
+  actx.fillStyle = signFg;
+  actx.font = `800 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+  actx.textAlign = 'center';
+  actx.textBaseline = 'middle';
+  actx.fillText(title, w / 2, signY + 22, signW - 24);
+
+  if (subtitle) {
+    actx.fillStyle = 'rgba(255,255,255,0.82)';
+    actx.font = '600 11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+    actx.fillText(subtitle, w / 2, signY + 41, signW - 30);
+  }
+
+  // Subtle Dusk sign illumination
+  ectx.fillStyle = signFg;
+  ectx.font = `800 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+  ectx.textAlign = 'center';
+  ectx.textBaseline = 'middle';
+  ectx.fillText(title, w / 2, signY + 22, signW - 24);
+
+  // Concrete spandrel belt between 1st and 2nd floor
+  actx.fillStyle = '#c8c3ba';
+  actx.fillRect(0, 152, w, 10);
+
+  // 2 rows of classroom windows (2nd floor y=92..140, 1st floor y=176..226)
+  const cols = 6;
+  const padX = 24;
+  const colW = (w - padX * 2) / cols;
+
+  for (let row = 0; row < 2; row++) {
+    const wy = row === 0 ? 90 : 176;
+    const wh = 46;
+    for (let c = 0; c < cols; c++) {
+      // Leave center 2 columns on ground floor for the main school entrance doors
+      if (row === 1 && (c === 2 || c === 3)) continue;
+      const wx = Math.round(padX + c * colW + 8);
+      const ww = Math.round(colW - 16);
+
+      // Light concrete sill & header
+      actx.fillStyle = '#d5d0c7';
+      actx.fillRect(wx - 2, wy - 3, ww + 4, wh + 6);
+
+      // Classroom glass
+      actx.fillStyle = '#2d4356';
+      actx.fillRect(wx, wy, ww, wh);
+      actx.fillStyle = 'rgba(255,244,224,0.14)';
+      actx.fillRect(wx, wy, ww, 10);
+
+      // Vertical mullion
+      actx.fillStyle = '#d5d0c7';
+      actx.fillRect(wx + ww / 2 - 1, wy, 2, wh);
+
+      // Warm Dusk classroom light
+      if ((row + c) % 2 === 0) {
+        ectx.fillStyle = '#ffd58c';
+        ectx.fillRect(wx + 2, wy + 2, ww - 4, wh - 4);
+      }
+    }
+  }
+
+  // Main glazed double-door school entrance (ground floor center)
+  const ex = Math.round(padX + 2 * colW + 8);
+  const ew = Math.round(2 * colW - 16);
+  const ey = 172;
+  const eh = h - ey;
+  actx.fillStyle = '#d5d0c7';
+  actx.fillRect(ex - 5, ey - 5, ew + 10, eh + 5);
+  actx.fillStyle = '#243545';
+  actx.fillRect(ex, ey, ew, eh);
+  actx.fillStyle = '#cbd5e1';
+  actx.fillRect(ex + ew / 2 - 2, ey, 4, eh);
+  actx.fillRect(ex, ey + 24, ew, 4);
+  ectx.fillStyle = '#ffe0a3';
+  ectx.fillRect(ex + 6, ey + 28, ew - 12, eh - 32);
+
+  const map = new THREE.CanvasTexture(ac);
+  map.colorSpace = THREE.SRGBColorSpace;
+  const emissiveMap = new THREE.CanvasTexture(ec);
+  emissiveMap.colorSpace = THREE.SRGBColorSpace;
+  return { map, emissiveMap };
+}
+
+/**
+ * Generates a 3-story light beige stone retirement-residence facade texture
+ * (Venvi Stonehaven) with dense white-framed windows, sliding balcony doors,
+ * white-barred balconies on upper floors, and warm Dusk interior glow.
+ */
+export function createVenviFacadeTexture() {
+  const w = 256;
+  const h = 256;
+  const rng = mulberry32(4848);
+
+  const ac = makeCanvas(w, h);
+  const actx = ac.getContext('2d');
+  const ec = makeCanvas(w, h);
+  const ectx = ec.getContext('2d');
+
+  ectx.fillStyle = '#000000';
+  ectx.fillRect(0, 0, w, h);
+
+  // Light beige dressed-stone exterior
+  actx.fillStyle = '#ddd4c3';
+  actx.fillRect(0, 0, w, h);
+
+  // Subtle horizontal stone ashlar courses & block tonal variety
+  for (let y = 0; y < h; y += 10) {
+    const off = ((y / 10) % 2) * 14;
+    for (let x = -off; x < w; x += 28) {
+      const t = rng();
+      if (t < 0.35) {
+        actx.fillStyle = 'rgba(0,0,0,0.045)';
+        actx.fillRect(x + 1, y + 1, 26, 8);
+      } else if (t > 0.7) {
+        actx.fillStyle = 'rgba(255,255,255,0.06)';
+        actx.fillRect(x + 1, y + 1, 26, 8);
+      }
+    }
+    actx.fillStyle = 'rgba(130, 120, 105, 0.22)';
+    actx.fillRect(0, y, w, 1);
+    for (let x = off; x < w; x += 28) {
+      actx.fillRect(x, y, 1, 10);
+    }
+  }
+
+  // 3 stories per tile (~10.5m tall), 4 dense window/balcony bays wide (~12m)
+  const rows = 3;
+  const cols = 4;
+  const rowH = h / rows;
+  const colW = w / cols;
+
+  for (let r = 0; r < rows; r++) {
+    const y0 = Math.round(r * rowH);
+    // Subtle stone stringcourse belt between floors
+    actx.fillStyle = '#cbc1ae';
+    actx.fillRect(0, y0, w, 4);
+
+    for (let col = 0; col < cols; col++) {
+      const x0 = Math.round(col * colW);
+      const isBalconyBay = col % 2 === 1 && r < 2; // Alternating balcony bays on upper floors
+
+      const ww = isBalconyBay ? 44 : 38;
+      const wh = isBalconyBay ? 58 : 44;
+      const wx = x0 + Math.round((colW - ww) / 2);
+      const wy = y0 + (isBalconyBay ? 16 : 18);
+
+      // Crisp white window framing
+      actx.fillStyle = '#f8f8f6';
+      actx.fillRect(wx - 3, wy - 3, ww + 6, wh + 6);
+
+      // Window glass
+      const lit = rng() > 0.35;
+      actx.fillStyle = lit ? '#364d63' : '#263646';
+      actx.fillRect(wx, wy, ww, wh);
+
+      // Subtle glass sheen
+      actx.fillStyle = 'rgba(255, 245, 228, 0.16)';
+      actx.beginPath();
+      actx.moveTo(wx, wy);
+      actx.lineTo(wx + ww * 0.65, wy);
+      actx.lineTo(wx, wy + wh * 0.55);
+      actx.closePath();
+      actx.fill();
+
+      // White mullions
+      actx.fillStyle = '#f5f5f2';
+      actx.fillRect(wx + ww / 2 - 1, wy, 2, wh);
+      if (!isBalconyBay) {
+        actx.fillRect(wx, wy + wh / 2 - 1, ww, 2);
+      }
+
+      // Warm Dusk window glow
+      if (lit) {
+        ectx.fillStyle = '#ffd58c';
+        ectx.fillRect(wx + 2, wy + 2, ww - 4, wh - 4);
+      }
+
+      // White-barred balcony railing on balcony bays
+      if (isBalconyBay) {
+        const bx = wx - 5;
+        const bw = ww + 10;
+        const railTop = wy + wh - 24;
+        const railBot = wy + wh + 4;
+
+        // Subtle shadow behind balcony slab
+        actx.fillStyle = 'rgba(0, 0, 0, 0.22)';
+        actx.fillRect(bx, railBot, bw, 4);
+
+        // White concrete balcony floor slab
+        actx.fillStyle = '#ece9e1';
+        actx.fillRect(bx, railBot - 4, bw, 5);
+
+        // Crisp white top & bottom horizontal railing bars
+        actx.fillStyle = '#ffffff';
+        actx.fillRect(bx, railTop, bw, 3);
+        actx.fillRect(bx, railBot - 6, bw, 2);
+
+        // Vertical white picket bars
+        for (let px = bx + 2; px <= bx + bw - 3; px += 6) {
+          actx.fillRect(px, railTop, 2, railBot - railTop - 4);
+        }
+      }
+    }
+  }
+
+  const map = new THREE.CanvasTexture(ac);
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.colorSpace = THREE.SRGBColorSpace;
+
+  const emissiveMap = new THREE.CanvasTexture(ec);
+  emissiveMap.wrapS = THREE.RepeatWrapping;
+  emissiveMap.wrapT = THREE.RepeatWrapping;
+  emissiveMap.colorSpace = THREE.SRGBColorSpace;
+
+  return { map, emissiveMap };
+}

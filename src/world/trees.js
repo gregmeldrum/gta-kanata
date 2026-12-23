@@ -300,6 +300,37 @@ export function buildTrees(data, getHeight = () => 0, yardTreeSpots = []) {
     }
   }
 
+  // 4. Landscaping trees in front of (South, facing Stonehaven Dr) and behind (North) Venvi Stonehaven
+  const venvi = (data.buildings || []).find((b) => String(b.id) === '8447706-258179672');
+  if (venvi && venvi.points && venvi.points.length >= 3) {
+    const vb = polygonBounds(venvi.points);
+    const venviZones = [
+      // Front lawn / boulevard strip facing Stonehaven Dr (South)
+      { minX: vb.minX - 6, maxX: vb.maxX + 6, minZ: vb.maxZ + 3, maxZ: vb.maxZ + 34, target: 18, minDist: 6.5, coniferChance: 0.3 },
+      // Rear treed buffer behind Venvi (North)
+      { minX: vb.minX - 10, maxX: vb.maxX + 10, minZ: vb.minZ - 28, maxZ: vb.minZ - 3, target: 22, minDist: 6.0, coniferChance: 0.45 },
+    ];
+    for (const zDef of venviZones) {
+      let placed = 0;
+      let tries = 0;
+      while (placed < zDef.target && tries < zDef.target * 14) {
+        tries++;
+        const x = zDef.minX + rng() * (zDef.maxX - zDef.minX);
+        const z = zDef.minZ + rng() * (zDef.maxZ - zDef.minZ);
+        if (isInExcludedZone(x, z) || nearExistingTree(x, z, zDef.minDist)) continue;
+        addOsmCell(x, z);
+        placements.push({
+          x,
+          z,
+          scale: 0.85 + rng() * 0.5,
+          conifer: rng() < zDef.coniferChance,
+          rot: rng() * Math.PI * 2,
+        });
+        placed++;
+      }
+    }
+  }
+
   const conifers = placements.filter((t) => t.conifer);
   const deciduous = placements.filter((t) => !t.conifer);
 
